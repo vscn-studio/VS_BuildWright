@@ -171,6 +171,7 @@ internal sealed class BlueprintLibraryDialog : BuildwrightImGuiDialog
             () => { if (entry != null) Activate(entry); }, entry != null && (entry.IsDirectory || readable));
         ActionButton("ui.editor.open", () => notice = owner.OpenBlockEditor(entry!.RelativePath).Message, readable);
         ActionButton("ui.library.export", () => ExportSelected(), readable);
+        ActionButton("ui.library.export-preview", () => ExportSelected(modelFormat: BlueprintModelFormat.PreviewFolder), readable);
         ActionButton("ui.library.export-native", () => ExportSelected(BlueprintFileKind.NativeJson), readable);
         DisabledText(L("ui.model.material-rights"));
         ActionButton("ui.library.export-model", () => ExportSelected(modelFormat: BlueprintModelFormat.ItemShape), readable);

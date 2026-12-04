@@ -187,8 +187,8 @@ internal sealed class BuildwrightGhostMesh : IDisposable
             }
             if (captureCell != null)
             {
-                captureCell(encoded, id, cell);
-                cell.Dispose();
+                try { captureCell(encoded, id, cell); }
+                finally { cell.Dispose(); }
             }
             else
             {

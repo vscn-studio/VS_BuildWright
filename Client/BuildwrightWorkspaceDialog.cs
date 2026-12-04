@@ -83,6 +83,7 @@ internal sealed class BuildwrightWorkspaceDialog : BuildwrightImGuiDialog
                 Action("import", () => owner.WorkspaceImportBlueprint(importPath, blueprintName));
                 Text(L("ui.workbench.export-hint"));
                 Action("export", () => owner.WorkspaceExportBlueprint(blueprintName));
+                ActionButton("ui.library.export-preview", () => owner.WorkspaceExportBlueprint(blueprintName, BlueprintModelFormat.PreviewFolder));
                 DisabledText(L("ui.model.material-rights"));
                 ActionButton("ui.library.export-model", () => owner.WorkspaceExportBlueprint(blueprintName, modelFormat: BlueprintModelFormat.ItemShape));
                 ActionButton("ui.library.export-blockbench", () => owner.WorkspaceExportBlueprint(blueprintName, modelFormat: BlueprintModelFormat.Blockbench));

@@ -24,8 +24,9 @@ internal sealed partial class BlueprintBlockEditorDialog
         Text(path);
         ActionButton("ui.editor.save", () => Save(), session.IsDirty);
         ImGui.Separator();
+        ActionButton("ui.library.export-preview", () => Export(true));
         Combo("ui.editor.format", FormatKeys.Select(L).ToArray(), format, i => format = i);
-        ActionButton("ui.editor.export-draft", Export);
+        ActionButton("ui.editor.export-draft", () => Export(false));
         Button("ui.library.open-exports", owner.OpenExportDirectory);
         if (fileMessage.Length > 0)
         {
@@ -155,13 +156,15 @@ internal sealed partial class BlueprintBlockEditorDialog
         }
     }
 
-    private void Export()
+    private void Export(bool previewFolder)
     {
         var directory = BuildwrightModSystem.ExportDirectory;
         try
         {
             InspectDraft();
-            if (format == 2)
+            if (previewFolder)
+                fileMessage = BlueprintPreviewExport.Export(capi, directory, DraftForFile(false));
+            else if (format == 2)
             {
                 var output = BlueprintBbmodelExport.Export(capi, directory, session, AddIssue);
                 fileMessage = BuildwrightLang.Get("ui.library.exported", output) + "\n" + L("ui.model.material-rights");

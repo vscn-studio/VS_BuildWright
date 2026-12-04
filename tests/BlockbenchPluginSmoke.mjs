@@ -26,12 +26,13 @@ class EditorObject {
 }
 class Group extends EditorObject {}
 class Cube extends EditorObject {}
+class Animation {}
 class Texture { static all = []; }
 class Property { constructor(_target, _type, name) { this.name = name; } }
 const module = { exports: {} };
 const sandbox = {
-    module, exports: module.exports, require: pluginRequire, console, Group, Cube, Texture, Property,
-    ModelProject: class {}, Locator: class {}, CubeFace: class {},
+    module, exports: module.exports, require: pluginRequire, requireNativeModule: pluginRequire, console, Group, Cube, Texture, Property,
+    Animation, Blockbench: { Animation }, ModelProject: class {}, Locator: class {}, CubeFace: class {},
     Settings: { get: key => key === 'game_path' ? gameDirectory : true },
 };
 vm.runInNewContext(bundle, sandbox, { filename: 'blockbench-plugin-smoke.cjs' });
@@ -63,11 +64,12 @@ const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 0.00001);
 const fixtures = fs.readdirSync(fixtureDirectory).filter(file => file.endsWith('.json'));
 assert(fixtures.length >= 4, 'Expected ordinary blocks, chisel, composite and nested fixtures');
 for (const file of fixtures) {
-    const { model, vertices } = JSON.parse(fs.readFileSync(path.join(fixtureDirectory, file), 'utf8'));
+    const filePath = path.join(fixtureDirectory, file);
+    const { model, vertices } = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     assert(validate(model), JSON.stringify(validate.errors));
     objects.length = 0;
     Texture.all = Object.keys(model.textures).map(name => ({ name }));
-    exports.import_model(structuredClone(model), false, file);
+    exports.import_model(structuredClone(model), false, filePath);
     const cubes = objects.filter(object => object instanceof Cube);
     assert(cubes.length > 0, 'Plugin produced no editable cubes');
     const actual = cubes.flatMap(worldCorners);
@@ -79,7 +81,7 @@ for (const file of fixtures) {
     }
     if (gameDirectory && file === 'blocks.json') {
         for (const texture of Object.values(model.textures))
-            assert(fs.existsSync(exports.get_texture_location(null, texture)), 'Plugin cannot resolve vanilla texture: ' + texture);
+            assert(fs.existsSync(exports.get_texture_location(filePath, texture)), 'Plugin cannot resolve vanilla texture: ' + texture);
     }
     console.log(file + ': plugin schema, editable cubes, hierarchy, pivots and geometry passed');
 }

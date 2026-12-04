@@ -2,7 +2,7 @@ using Newtonsoft.Json.Linq;
 
 namespace Buildwright.Core;
 
-public enum BlueprintModelFormat { ItemShape, Blockbench, BlenderGlb, PrintStl }
+public enum BlueprintModelFormat { ItemShape, Blockbench, BlenderGlb, PrintStl, PreviewFolder }
 
 /// <summary>Adapts Shape JSON for the Vintage Story Blockbench plugin, which ignores element scales.</summary>
 public static class BlueprintBlockbenchExporter

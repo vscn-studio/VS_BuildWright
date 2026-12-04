@@ -85,7 +85,7 @@ public sealed class BuildwrightModSystem : ModSystem
         selectionRenderer = new BuildwrightSelectionRenderer(api);
         if (ShouldShowControlHud()) controlHud.TryOpen();
         controlHudTickListener = api.Event.RegisterGameTickListener(OnControlHudTick, 100);
-        api.Logger.Notification("[buildwright] Buildwright 1.0.4 ready (client)");
+        api.Logger.Notification("[buildwright] Buildwright 1.0.5 ready (client)");
     }
 
     private void OnControlHudTick(float dt)

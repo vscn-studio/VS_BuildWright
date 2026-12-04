@@ -1,4 +1,10 @@
 {
+  "buildwright:ui.library.export-preview": "导出文件（轻量 3D 预览）",
+  "buildwright:ui.preview.empty": "蓝图中没有可生成预览的网格。",
+  "buildwright:ui.preview.texture-error": "无法读取预览使用的纹理图集 {0}。",
+  "buildwright:ui.preview.image-limit": "压紧后的纹理超出预览图集的最大边长（16384 像素）。",
+  "buildwright:ui.preview.atlas-limit": "此预览需要超过 37 张图集，超出了蓝图网站单次接收 40 个文件的限制。",
+  "buildwright:ui.preview.missing-meshes": "有 {0} 个方块的网格在当前游戏中不可用，方块数据已保存在 .vsbp 中。",
   "buildwright:ui.editor.decor-export": "附着式表面装饰保存在蓝图文件中，此模型导出的是承载方块的网格。",
   "buildwright:ui.editor.bad-mod-data": "此格的模组数据无法读取。{0}",
   "buildwright:ui.editor.individual-layers": "单独显隐层",

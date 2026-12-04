@@ -2,7 +2,7 @@
 
 Buildwright is a blueprint, projection, and build-progress mod for Vintage Story 1.22–1.23-pre.1. The client manages blueprints, projections, and model exports; the companion server component performs world operations that require server authority.
 
-Current open-source version: `1.0.4`
+Current open-source version: `1.0.5`. [Release notes](CHANGELOG.md)
 
 ## Features
 
@@ -27,13 +27,14 @@ Open **Edit blocks** in the library or workbench. Drag the tool palette, invento
 - Ctrl+C copies a selection. Click a destination face in Paste mode or point at it and press Ctrl+V. Ctrl+G groups the selection. Group actions include descendants. Set X/Y/Z ranges or hide individual layers to expose interior faces. Saves and exports include the whole draft.
 - Choose Chisel for 1, 2, 4 or 8 voxel brushes, carving, adding, painting, rotation and mirroring. Installing QPTech’s Chisel Tools enables registered tools such as planers, wedges and pantographs. Hold Shift with a planer to extend the targeted surface. The client includes the QPTech MIT notice.
 - Save / Export writes a backup when saving over the original. Export the current draft as VSBP, native JSON, a Blockbench project (.bbmodel), Vintage Story Shape, Blockbench plugin JSON, GLB or STL. Click a red coordinate to locate an issue. The Blockbench project contains groups, available mesh geometry and textures, with named placeholders for missing models.
+- Click **Export files (lightweight 3D preview)** in the library, workbench or editor's Save / Export window. For a blueprint site upload, select the entire `VintagestoryData/Buildwright/Exports/<blueprint name>/` folder. It contains the complete `.vsbp`, blueprint information in `preview.json`, the 3D mesh in `preview.mesh` and texture atlases in `atlas-*.png`. The atlases pack each used texture rectangle once.
 
 ## Installation
 
 Vintage Story 1.22–1.23-pre.1 uses VSImGui `1.2.7`. A Release build produces packages shared by both game versions:
 
-- `artifacts/buildwright-1.0.4.zip` for the client `Mods` directory.
-- `artifacts/buildwrightserver-1.0.4.zip` for the server `Mods` directory. The server package is also required in single-player.
+- `artifacts/buildwright-1.0.5.zip` for the client `Mods` directory.
+- `artifacts/buildwrightserver-1.0.5.zip` for the server `Mods` directory. The server package is also required in single-player.
 
 Do not extract both ZIPs into one directory, and remove older packages with the same mod id before installing an update.
 
@@ -55,13 +56,13 @@ dotnet build -c Release --no-restore `
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.4
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.5
 ```
 
-The Blockbench plugin compatibility check uses a local Vintage Story Blockbench plugin:
+The Vintage Story Blockbench plugin at v0.12.4 resolves vanilla textures from an exported plugin JSON file. Development revision `60e9c10` infers the domain of unprefixed textures from the Shape file's directory, so the check below places the survival fixtures in `assets/survival/shapes/`. The editor's `.bbmodel` export embeds textures and can be opened from any directory.
 
 ```powershell
-$env:BUILDWRIGHT_BLOCKBENCH_FIXTURES = "$PWD/artifacts/blockbench-smoke"
+$env:BUILDWRIGHT_BLOCKBENCH_FIXTURES = "$PWD/artifacts/blockbench-smoke/assets/survival/shapes"
 dotnet run --project tests/Buildwright.CoreSmoke.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 node tests/BlockbenchPluginSmoke.mjs E:/vintagestory/blockbenchplugin `

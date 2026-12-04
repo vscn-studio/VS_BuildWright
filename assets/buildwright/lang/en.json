@@ -1,4 +1,10 @@
 {
+  "buildwright:ui.library.export-preview": "Export files (lightweight 3D preview)",
+  "buildwright:ui.preview.empty": "The blueprint has no mesh geometry to preview.",
+  "buildwright:ui.preview.texture-error": "Could not read preview texture atlas {0}.",
+  "buildwright:ui.preview.image-limit": "The packed preview atlas exceeds the maximum side length of 16384 pixels.",
+  "buildwright:ui.preview.atlas-limit": "This preview needs more than 37 atlases, exceeding the blueprint site's limit of 40 files per submission.",
+  "buildwright:ui.preview.missing-meshes": "Meshes for {0} blocks were unavailable in this game installation. Their block data is included in the .vsbp.",
   "buildwright:ui.editor.decor-export": "Attached surface decorations are retained in blueprint files. This model contains the host block mesh.",
   "buildwright:ui.editor.bad-mod-data": "Cannot read this cell’s mod data. {0}",
   "buildwright:ui.editor.individual-layers": "Individual layers",

@@ -3,7 +3,6 @@ using System.Text;
 using Buildwright.Core;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using OpenTK.Graphics.OpenGL4;
 using SkiaSharp;
 using Vintagestory.API.Client;
 
@@ -131,51 +130,17 @@ internal static class BlueprintBbmodelExport
     {
         internal JArray Assets { get; } = [];
         private readonly Dictionary<(int Atlas, int X, int Y, int W, int H), Patch?> patches = [];
-        private readonly Dictionary<int, (int W, int H)> dimensions = [];
-        private readonly int previousUnit = GL.GetInteger(GetPName.ActiveTexture);
-        private readonly int previousTexture;
-        private readonly int previousRead = GL.GetInteger(GetPName.ReadFramebufferBinding);
-        private readonly int previousBuffer = GL.GetInteger(GetPName.PixelPackBufferBinding);
-        private readonly int[] pack = new int[4];
-        private static readonly PixelStoreParameter[] fields = [PixelStoreParameter.PackAlignment,PixelStoreParameter.PackRowLength,
-            PixelStoreParameter.PackSkipPixels,PixelStoreParameter.PackSkipRows];
-        private readonly int framebuffer = GL.GenFramebuffer();
-        internal AtlasPatches()
-        {
-            GL.ActiveTexture(TextureUnit.Texture0);
-            previousTexture = GL.GetInteger(GetPName.TextureBinding2D);
-            GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, framebuffer);
-            GL.BindBuffer(BufferTarget.PixelPackBuffer, 0);
-            for (int i = 0; i < fields.Length; i++)
-            {
-                pack[i] = GL.GetInteger((GetPName)fields[i]);
-                GL.PixelStore(fields[i], i == 0 ? 4 : 0);
-            }
-        }
+        private readonly AtlasRegionReader reader = new();
+
         internal Patch? Get(int texture, Vector2 lo, Vector2 hi)
         {
-            if (!dimensions.TryGetValue(texture, out var atlas))
-            {
-                GL.ActiveTexture(TextureUnit.Texture0);
-                GL.BindTexture(TextureTarget.Texture2D, texture);
-                GL.GetTexLevelParameter(TextureTarget.Texture2D, 0, GetTextureParameter.TextureWidth, out int w);
-                GL.GetTexLevelParameter(TextureTarget.Texture2D, 0, GetTextureParameter.TextureHeight, out int h);
-                dimensions[texture] = atlas = (w, h);
-            }
-            if (atlas.W <= 0 || atlas.H <= 0) return null;
-            int x = Math.Clamp((int)MathF.Floor(lo.X * atlas.W), 0, atlas.W - 1);
-            int y = Math.Clamp((int)MathF.Floor(lo.Y * atlas.H), 0, atlas.H - 1);
-            int width = Math.Clamp((int)MathF.Ceiling(hi.X * atlas.W) - x, 1, atlas.W - x);
-            int height = Math.Clamp((int)MathF.Ceiling(hi.Y * atlas.H) - y, 1, atlas.H - y);
-            var key = (texture, x, y, width, height);
-            if (patches.TryGetValue(key, out var patch)) return patch;
-            GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, framebuffer);
-            GL.FramebufferTexture2D(FramebufferTarget.ReadFramebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, texture, 0);
-            if (GL.CheckFramebufferStatus(FramebufferTarget.ReadFramebuffer) != FramebufferErrorCode.FramebufferComplete)
-                return patches[key] = null;
-            GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
-            using var bitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
-            GL.ReadPixels(x, y, width, height, PixelFormat.Rgba, PixelType.UnsignedByte, bitmap.GetPixels());
+            var atlas = reader.Size(texture);
+            if (atlas.Width <= 0 || atlas.Height <= 0) return null;
+            var rect = AtlasRegionReader.Bounds(atlas,lo,hi);
+            var key = (texture,rect.Left,rect.Top,rect.Width,rect.Height);
+            if (patches.TryGetValue(key,out var patch)) return patch;
+            using var bitmap = reader.Read(texture,rect);
+            if (bitmap == null) return patches[key] = null;
             using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
             int index = Assets.Count;
             Assets.Add(new JObject
@@ -188,18 +153,9 @@ internal static class BlueprintBbmodelExport
                 ["mode"] = "bitmap",
                 ["source"] = "data:image/png;base64," + Convert.ToBase64String(png.ToArray())
             });
-            var size = new Vector2(atlas.W, atlas.H);
-            return patches[key] = new(index, new Vector2(x, y) / size, new Vector2(width, height) / size);
+            var size = new Vector2(atlas.Width, atlas.Height);
+            return patches[key] = new(index, new Vector2(rect.Left, rect.Top) / size, new Vector2(rect.Width, rect.Height) / size);
         }
-        public void Dispose()
-        {
-            for (int i = 0; i < fields.Length; i++) GL.PixelStore(fields[i], pack[i]);
-            GL.BindBuffer(BufferTarget.PixelPackBuffer, previousBuffer);
-            GL.ActiveTexture(TextureUnit.Texture0);
-            GL.BindTexture(TextureTarget.Texture2D, previousTexture);
-            GL.ActiveTexture((TextureUnit)previousUnit);
-            GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, previousRead);
-            GL.DeleteFramebuffer(framebuffer);
-        }
+        public void Dispose() => reader.Dispose();
     }
 }

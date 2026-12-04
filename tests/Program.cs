@@ -57,6 +57,7 @@ try
 
     var exportDirectory = Path.Combine(root, "Exports");
     BlueprintShapeSmoke.Run(Path.Combine(root, "Models"));
+    BlueprintPreviewExportSmoke.Run(Path.Combine(root, "Preview"));
     SpecialBlockMeshSmoke.Run();
     BlueprintRotationSmoke.Run();
     BlueprintBlockEditorSmoke.Run(root);

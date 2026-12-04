@@ -2,7 +2,7 @@
 
 Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建造进度模组。客户端提供蓝图管理、投影和模型导出，服务端组件负责需要服务器权限的世界操作。
 
-当前开源版本：`1.0.4`
+当前开源版本：`1.0.5`。[更新日志](CHANGELOG.md)
 
 ## 功能
 
@@ -27,13 +27,14 @@ Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建�
 - Ctrl+C 复制选区。切换到「粘贴」再点击目标面，或将指针移到目标面按 Ctrl+V。Ctrl+G 成组。父组可包含子组，隐藏、复制和删除组会包含其成员。X、Y、Z 可分别限定可见范围或隐藏单层，保存和导出仍包含完整草稿。
 - 「雕刻」支持 1、2、4、8 体素笔刷，可凿除、补回、换材质、旋转和镜像。安装 QPTech 的 Chisel Tools 后，可以在工具栏选择已注册的刨子、楔子、仿形器等工具。按住 Shift 使用刨削模式可沿选中面加厚一层。兼容功能使用随包附带的 QPTech MIT 版权声明。
 - 「保存 / 导出」可覆盖原文件并生成备份，也可以导出当前草稿为 VSBP、原版 JSON、Blockbench 工程（.bbmodel）、物品 Shape、Blockbench 插件 JSON、GLB 或 STL。点击红色坐标可以定位问题方块。.bbmodel 保留分组、可用网格和纹理，缺失模型会生成带名称的占位方块。
+- 在蓝图库、工作台或编辑器的「保存 / 导出」窗口点击 **导出文件（轻量 3D 预览）**。上传蓝图网站时，选择 `VintagestoryData/Buildwright/Exports/<蓝图名>/` 整个文件夹，里面有完整的 `.vsbp`、蓝图信息 `preview.json`、三维网格 `preview.mesh` 和材质图集 `atlas-*.png`。图集只收录模型实际用到的纹理区域，重复纹理共用一份。
 
 ## 安装
 
 1.22–1.23-pre.1 使用 VSImGui `1.2.7`。Release 构建会生成可用于这两个游戏版本的共用包：
 
-- `artifacts/buildwright-1.0.4.zip`：放入客户端 `Mods` 目录。
-- `artifacts/buildwrightserver-1.0.4.zip`：放入服务器 `Mods` 目录；单人游戏也需要服务端组件。
+- `artifacts/buildwright-1.0.5.zip`：放入客户端 `Mods` 目录。
+- `artifacts/buildwrightserver-1.0.5.zip`：放入服务器 `Mods` 目录；单人游戏也需要服务端组件。
 
 不要把两个 ZIP 解压到同一个目录，也不要同时保留同一 modid 的旧包。
 
@@ -55,13 +56,13 @@ dotnet build -c Release --no-restore `
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.4
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.5
 ```
 
-Blockbench 插件兼容性检查需要本地 Vintage Story Blockbench 插件：
+Blockbench 插件 v0.12.4 可以直接从导出目录解析插件 JSON 使用的原版纹理。开发分支 `60e9c10` 根据 Shape 文件的目录推断无前缀的纹理属于哪个资源域，因此下面的测试将生存模式样例放在 `assets/survival/shapes/`。需要在任意目录打开带材质的工程时，可使用编辑器导出的 `.bbmodel`。
 
 ```powershell
-$env:BUILDWRIGHT_BLOCKBENCH_FIXTURES = "$PWD/artifacts/blockbench-smoke"
+$env:BUILDWRIGHT_BLOCKBENCH_FIXTURES = "$PWD/artifacts/blockbench-smoke/assets/survival/shapes"
 dotnet run --project tests/Buildwright.CoreSmoke.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 node tests/BlockbenchPluginSmoke.mjs E:/vintagestory/blockbenchplugin `

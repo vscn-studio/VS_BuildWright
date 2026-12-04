@@ -11,6 +11,7 @@ internal static class BlueprintItemModelExport
     public static string Export(ICoreClientAPI capi, string directory, BlueprintDocument document,
         BlueprintModelFormat format = BlueprintModelFormat.ItemShape)
     {
+        if (format == BlueprintModelFormat.PreviewFolder) return BlueprintPreviewExport.Export(capi, directory, document);
         var warnings = new HashSet<string>();
         var shapes = new Dictionary<string, JObject>();
         var chisels = document.ChiselData.GroupBy(c => (c.Position.X, c.Position.Y, c.Position.Z))
