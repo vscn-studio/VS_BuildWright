@@ -59,6 +59,7 @@ try
     BlueprintShapeSmoke.Run(Path.Combine(root, "Models"));
     SpecialBlockMeshSmoke.Run();
     BlueprintRotationSmoke.Run();
+    BlueprintBlockEditorSmoke.Run(root);
     var nativeExport = BlueprintExporter.Export(exportDirectory, loaded, BlueprintFileKind.NativeJson);
     var duplicateExport = BlueprintExporter.Export(exportDirectory, loaded, BlueprintFileKind.NativeJson);
     Assert(Path.GetFileName(nativeExport) == "smoke.json" && Path.GetFileName(duplicateExport) == "smoke (2).json",

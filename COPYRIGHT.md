@@ -19,6 +19,11 @@ The complete upstream notice is preserved in `LICENSE-Fieldwright.txt`. Keep tha
 file and this attribution when redistributing the adapted portions. Buildwright
 does not bundle Fieldwright.dll, Fieldwright binaries, textures, or other assets.
 
+## Chisel Tools
+
+Copyright (c) 2026 QPTech. The editor integrates with the installed Chisel Tools
+mod. The upstream MIT notice accompanies the client in `LICENSE-QPTech.txt`.
+
 ## External dependencies and assets
 
 Vintage Story and its API/game assemblies, VSImGui 1.2.7, ImGui.NET, Dear ImGui,

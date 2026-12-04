@@ -37,7 +37,7 @@ internal sealed class BuildwrightGhostMesh : IDisposable
         IReadOnlyDictionary<uint, IReadOnlyList<BuildwrightCompatPayload>>? compatData,
         System.Func<Block, bool>? excludeBlock,
         BlockPos? environmentOrigin,
-        bool uploadMeshes, Action<MeshData>? captureLayer)
+        bool uploadMeshes, Action<MeshData>? captureLayer, Action<uint, int, MeshData?>? captureCell = null)
     {
         this.capi = capi;
         layers = new MultiTextureMeshRef?[Math.Max(1, schematic.SizeY)];
@@ -45,7 +45,29 @@ internal sealed class BuildwrightGhostMesh : IDisposable
             .GroupBy(data => RegionCapture.Pack(data.Position.X, data.Position.Y, data.Position.Z))
             .ToDictionary(group => group.Key, group => group.Last());
         Build(schematic, alpha, includeCell, chiselByPosition, entityClasses, compatData, excludeBlock, environmentOrigin,
-            uploadMeshes, captureLayer);
+            uploadMeshes, captureLayer, captureCell);
+    }
+
+    internal static void VisitEditorCells(ICoreClientAPI capi, BlockSchematic schematic, BlueprintDocument document,
+        Action<uint, int, MeshData?> visit)
+    {
+        var entities = document.BlockEntities.ToLookup(e => RegionCapture.Pack(e.Position.X, e.Position.Y, e.Position.Z));
+        var carvings = document.ChiselData.GroupBy(c => RegionCapture.Pack(c.Position.X,c.Position.Y,c.Position.Z))
+            .ToDictionary(g => g.Key,g => g.Last());
+        foreach (var (position,payload) in schematic.BlockEntities)
+        {
+            if (carvings.ContainsKey(position)) continue;
+            var local = BlueprintEditor.Unpack(position);
+            try
+            {
+                if (BlueprintItemModelExport.ReadChisel(payload,local) is { } native) carvings[position] = native;
+            }
+            catch (InvalidDataException) { /* The original payload remains available to the save diagnostics. */ }
+        }
+        using var builder = new BuildwrightGhostMesh(capi, schematic, 1, null, carvings.Values,
+            entities.ToDictionary(g => g.Key, g => g.Last().EntityClass ?? string.Empty),
+            entities.ToDictionary(g => g.Key, g => (IReadOnlyList<BuildwrightCompatPayload>)g.Last().CompatData),
+            null, null, false, null, visit);
     }
 
     public static MeshData BuildCpuMesh(ICoreClientAPI capi, BlockSchematic schematic,
@@ -66,11 +88,11 @@ internal sealed class BuildwrightGhostMesh : IDisposable
         IReadOnlyDictionary<uint, IReadOnlyList<BuildwrightCompatPayload>>? compatData,
         System.Func<Block, bool>? excludeBlock,
         BlockPos? environmentOrigin,
-        bool uploadMeshes, Action<MeshData>? captureLayer)
+        bool uploadMeshes, Action<MeshData>? captureLayer, Action<uint, int, MeshData?>? captureCell)
     {
         var defaultMeshes = new Dictionary<int, MeshData?>();
         var chiselMeshes = new Dictionary<string, MeshData>(StringComparer.Ordinal);
-        var perLayer = Enumerable.Range(0, Math.Max(1, schematic.SizeY))
+        var perLayer = Enumerable.Range(0, captureCell == null ? layers.Length : 0)
             .Select(_ => new MeshData(256, 512)).ToArray();
         foreach (var mesh in perLayer)
         {
@@ -89,8 +111,10 @@ internal sealed class BuildwrightGhostMesh : IDisposable
             var y = (int)((encoded >> 20) & Mask);
             var z = (int)((encoded >> 10) & Mask);
             if (includeCell != null && !includeCell(x, y, z)) continue;
-            if (y < 0 || y >= perLayer.Length || !schematic.BlockCodes.TryGetValue(schematic.BlockIds[i], out var code))
+            int id = schematic.BlockIds[i];
+            if (y >= layers.Length || !schematic.BlockCodes.TryGetValue(id, out var code))
             {
+                if (id > 0 && y < layers.Length) captureCell?.Invoke(encoded, id, null);
                 SkippedCount++;
                 continue;
             }
@@ -103,25 +127,32 @@ internal sealed class BuildwrightGhostMesh : IDisposable
             }
 
             var block = ResolveExactBlock(code);
-            if (block == null || block.Id == 0 || BlueprintBlockFilter.IsTransient(block))
+            if (block == null || block.Id == 0 || (captureCell == null && BlueprintBlockFilter.IsTransient(block)))
             {
+                if (block == null && id > 0 && captureCell != null)
+                {
+                    var recovered = chiselByPosition.TryGetValue(encoded,out var carving) ? EditorCuboids(schematic,carving) : null;
+                    try { captureCell(encoded,id,recovered); }
+                    finally { recovered?.Dispose(); }
+                }
                 SkippedCount++;
                 continue;
             }
 
             var isChisel = chiselByPosition.TryGetValue(encoded, out var chisel);
             MeshData? cell = null;
-            if (chisel != null)
+            if (chisel != null && !block.ForFluidsLayer)
             {
                 var key = ChiselMeshKey(chisel);
                 if (chiselMeshes.TryGetValue(key, out var cached)) cell = cached.Clone();
-                else if (BlockEntityCapture.TryBuildChiselMesh(capi, schematic, chisel) is { } chiselMesh)
+                else if ((BlockEntityCapture.TryBuildChiselMesh(capi, schematic, chisel)
+                    ?? (captureCell != null ? EditorCuboids(schematic,chisel) : null)) is { } chiselMesh)
                 {
                     chiselMeshes[key] = chiselMesh.Clone();
                     cell = chiselMesh;
                 }
             }
-            if (schematic.BlockEntities.TryGetValue(encoded, out var payload)
+            if (!block.ForFluidsLayer && schematic.BlockEntities.TryGetValue(encoded, out var payload)
                 && (cell == null || string.Equals(block.Code?.Domain, "vsroofing", StringComparison.OrdinalIgnoreCase)))
             {
                 string? entityClass = null;
@@ -141,11 +172,12 @@ internal sealed class BuildwrightGhostMesh : IDisposable
             }
             if (cell == null || cell.VerticesCount == 0)
             {
+                captureCell?.Invoke(encoded, id, null);
                 SkippedCount++;
                 continue;
             }
             if (excludeBlock?.Invoke(block) == true) continue;
-            if (isChisel) BlockEntityCapture.PrepareChiselGhostMesh(cell);
+            if (isChisel && !block.ForFluidsLayer) BlockEntityCapture.PrepareChiselGhostMesh(cell);
             if (block.DrawType != EnumDrawType.TopSoil && block.RenderPass != EnumChunkRenderPass.TopSoil)
                 ApplyEnvironmentTint(cell, block, encoded, schematic, environmentOrigin);
             if (BuildTopSoilOverlay(block, encoded, schematic, environmentOrigin, solidBlocksByCell) is { } overlay)
@@ -153,8 +185,16 @@ internal sealed class BuildwrightGhostMesh : IDisposable
                 cell.AddMeshData(overlay);
                 overlay.Dispose();
             }
-            ApplyAlpha(cell, alphaByte);
-            perLayer[y].AddMeshData(cell, x, y, z);
+            if (captureCell != null)
+            {
+                captureCell(encoded, id, cell);
+                cell.Dispose();
+            }
+            else
+            {
+                ApplyAlpha(cell, alphaByte);
+                perLayer[y].AddMeshData(cell, x, y, z);
+            }
             BlockCount++;
         }
 
@@ -172,12 +212,41 @@ internal sealed class BuildwrightGhostMesh : IDisposable
         }
     }
 
+    private MeshData? EditorCuboids(BlockSchematic schematic, ChiselVoxelData data)
+    {
+        // Missing mod materials and unavailable native mesh generators still have exact saved extents.
+        MeshData? result = null;
+        foreach (var v in data.VoxelCuboids)
+        {
+            float x = (v & 15)/16f, y = (v >> 4 & 15)/16f, z = (v >> 8 & 15)/16f;
+            float dx = ((v >> 12 & 15)+1)/16f-x, dy = ((v >> 16 & 15)+1)/16f-y, dz = ((v >> 20 & 15)+1)/16f-z;
+            if (dx<=0 || dy<=0 || dz<=0) continue;
+            var cube = CubeMeshUtil.GetCube(dx/2,dy/2,dz/2,new(x+dx/2,y+dy/2,z+dz/2));
+            Array.Fill(cube.Rgba,byte.MaxValue);
+            int mat = (int)(v>>24);
+            Block? block = mat < data.BlockIds.Length && schematic.BlockCodes.TryGetValue(data.BlockIds[mat],out var code)
+                ? ResolveExactBlock(code) : null;
+            int textureId = 0;
+            if (block?.Textures?.FirstOrDefault().Value?.Baked is { } baked &&
+                capi.BlockTextureAtlas.Positions.ElementAtOrDefault(baked.TextureSubId) is { } atlas)
+            {
+                cube.SetTexPos(atlas);
+                textureId = atlas.atlasTextureId;
+            }
+            for (int i=0; i<6; i++) cube.AddTextureId(textureId);
+            if (result == null) result = cube;
+            else { result.AddMeshData(cube); cube.Dispose(); }
+        }
+        return result;
+    }
+
     private MeshData? GetDefaultMesh(Block block, IDictionary<int, MeshData?> cache)
     {
         if (!cache.TryGetValue(block.Id, out var baseMesh))
         {
             try { capi.Tesselator.TesselateBlock(block, out baseMesh); }
-            catch
+            catch { baseMesh = null; }
+            if (baseMesh is not { VerticesCount: > 0 })
             {
                 try { baseMesh = capi.TesselatorManager.GetDefaultBlockMesh(block); }
                 catch { baseMesh = null; }
@@ -191,8 +260,10 @@ internal sealed class BuildwrightGhostMesh : IDisposable
     {
         var key = code.ToString();
         if (blockCache.TryGetValue(key, out var cached)) return cached;
-        var block = capi.World.Blocks.FirstOrDefault(candidate =>
-            string.Equals(candidate.Code?.ToString(), code.ToString(), StringComparison.OrdinalIgnoreCase));
+        var block = capi.World.GetBlock(code);
+        if (block?.Code != code)
+            block = capi.World.Blocks.FirstOrDefault(candidate =>
+                string.Equals(candidate.Code?.ToString(), key, StringComparison.OrdinalIgnoreCase));
         blockCache[key] = block;
         return block;
     }

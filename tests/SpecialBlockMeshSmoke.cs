@@ -271,7 +271,7 @@ internal static class SpecialBlockMeshSmoke
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    private static T Proxy<T>(System.Func<MethodInfo, object?[], object?> handler) where T : class
+    internal static T Proxy<T>(System.Func<MethodInfo, object?[], object?> handler) where T : class
     {
         var result = DispatchProxy.Create<T, ApiProxy>();
         ((ApiProxy)(object)result).Handler = handler;

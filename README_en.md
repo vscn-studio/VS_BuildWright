@@ -8,6 +8,7 @@ Current open-source version: `1.0.4`
 
 - Capture regions as `.vsbp` blueprints, including blocks, fluids, block entities, decorations, and Chisel/MicroBlock data.
 - Blueprint library and file tools with backups, copies, templates, metadata, and version diagnostics.
+- Select a blueprint in the library and click **Edit blocks** to add, remove, replace or sample blocks in a centered 3D view. Right-drag to orbit, middle-drag to pan and scroll to zoom. Ctrl+Z undoes, Ctrl+Y redoes and Ctrl+S saves with a backup of the previous file.
 - Ghost projection with movement, auto-facing, locking, rotation, mirroring, layers, clipping, opacity, and player-relative movement.
 - Full, Missing, Wrong, and Difference display modes with Loose, Medium, and Strict matching.
 - BlockEntity and Chisel diff checks, wrong-cell highlighting, material requirements, and build-progress HUDs.
@@ -16,6 +17,16 @@ Current open-source version: `1.0.4`
 - Native Vintage Story JSON import/export plus Item Shape, Blockbench, Blender GLB, and 3D-print STL exports.
 - Blockbench exports preserve Chisel geometry, texture references, and UVs. Non-square chisel faces rotate the selected UV rectangle with the texture to prevent 90-degree stretching.
 - A compatibility API and companion server protocol for integrations by other mods.
+
+## Blueprint editor
+
+Open **Edit blocks** in the library or workbench. Drag the tool palette, inventory, layers and groups, or save/export window by its title bar. The palette reopens the other windows.
+
+- Search installed blocks and items by name or asset code. Drag an inventory entry onto the preview or select it and click a face with Add or Replace. Items are stored in native ground storage.
+- Ctrl-click toggles membership in the selection. Drag in Select or Box select to pick visible surfaces. Move drags the selection along the picked face. R and Shift+R rotate by 90° in either direction. With an empty selection, rotation changes the next placement. Adjust placement exposes supported angles, offsets and ground-storage slots.
+- Ctrl+C copies a selection. Click a destination face in Paste mode or point at it and press Ctrl+V. Ctrl+G groups the selection. Group actions include descendants. Set X/Y/Z ranges or hide individual layers to expose interior faces. Saves and exports include the whole draft.
+- Choose Chisel for 1, 2, 4 or 8 voxel brushes, carving, adding, painting, rotation and mirroring. Installing QPTech’s Chisel Tools enables registered tools such as planers, wedges and pantographs. Hold Shift with a planer to extend the targeted surface. The client includes the QPTech MIT notice.
+- Save / Export writes a backup when saving over the original. Export the current draft as VSBP, native JSON, a Blockbench project (.bbmodel), Vintage Story Shape, Blockbench plugin JSON, GLB or STL. Click a red coordinate to locate an issue. The Blockbench project contains groups, available mesh geometry and textures, with named placeholders for missing models.
 
 ## Installation
 

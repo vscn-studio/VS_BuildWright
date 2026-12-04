@@ -169,6 +169,7 @@ internal sealed class BlueprintLibraryDialog : BuildwrightImGuiDialog
         bool readable = entry is { IsDirectory: false, IsUnreadable: false };
         ActionButton(entry?.IsDirectory == true ? "ui.library.open" : "ui.library.load",
             () => { if (entry != null) Activate(entry); }, entry != null && (entry.IsDirectory || readable));
+        ActionButton("ui.editor.open", () => notice = owner.OpenBlockEditor(entry!.RelativePath).Message, readable);
         ActionButton("ui.library.export", () => ExportSelected(), readable);
         ActionButton("ui.library.export-native", () => ExportSelected(BlueprintFileKind.NativeJson), readable);
         DisabledText(L("ui.model.material-rights"));
@@ -381,6 +382,8 @@ internal sealed class BlueprintLibraryDialog : BuildwrightImGuiDialog
             capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("ui.library.refresh-failed"));
         }
     }
+
+    internal void RefreshAfterEdit() => SafeRefresh();
 
     private string DisplayPath() => string.IsNullOrWhiteSpace(currentDirectory) ? "/" : "/" + currentDirectory;
     private string HeaderText() => BuildwrightLang.Get("ui.library.header", entries.Count, string.IsNullOrWhiteSpace(selectedPath) ? BuildwrightLang.Get("ui.library.none-selected") : selectedPath);

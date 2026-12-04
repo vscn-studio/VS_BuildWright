@@ -43,18 +43,26 @@ public sealed class BlueprintShapeExporter
             var x = (int)(indices[i] & 0x3ff);
             var y = (int)((indices[i] >> 20) & 0x3ff);
             var z = (int)((indices[i] >> 10) & 0x3ff);
-            if (!codes.TryGetValue(ids[i], out var code)) throw new InvalidDataException($"Missing block code for ID {ids[i]}.");
-            if (code is "game:air" or "air") continue;
-            if (x >= size.X || y >= size.Y || z >= size.Z) throw new InvalidDataException("Cell lies outside blueprint dimensions.");
-            var children = new JArray();
-            if (chisels.TryGetValue((x, y, z), out var chisel))
-                AddChisel(children, chisel, codes);
-            else
+            try
             {
-                var block = Resolve(code);
-                foreach (var part in block.Parts) children.Add(ConvertPart(part, block));
+                if (!codes.TryGetValue(ids[i], out var code)) throw new InvalidDataException($"Missing block code for ID {ids[i]}.");
+                if (code is "game:air" or "air") continue;
+                if (x >= size.X || y >= size.Y || z >= size.Z) throw new InvalidDataException("Cell lies outside blueprint dimensions.");
+                var children = new JArray();
+                if (chisels.TryGetValue((x, y, z), out var chisel))
+                    AddChisel(children, chisel, codes);
+                else
+                {
+                    var block = Resolve(code);
+                    foreach (var part in block.Parts) children.Add(ConvertPart(part, block));
+                }
+                if (children.Count > 0) cells.Add(Group($"cell_{x}_{y}_{z}_{i}", [x * 16d, y * 16d, z * 16d], children));
             }
-            if (children.Count > 0) cells.Add(Group($"cell_{x}_{y}_{z}_{i}", [x * 16d, y * 16d, z * 16d], children));
+            catch (Exception ex)
+            {
+                ex.Data["BlueprintCell"] = new BlueprintCell(x,y,z);
+                throw;
+            }
         }
         if (cells.Count == 0 || textures.Count == 0) throw new InvalidDataException("Blueprint contains no exportable model elements.");
         var scale = 1d / Math.Max(size.X, Math.Max(size.Y, size.Z));

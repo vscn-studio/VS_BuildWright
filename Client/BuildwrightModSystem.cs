@@ -43,6 +43,7 @@ public sealed class BuildwrightModSystem : ModSystem
     private BuildwrightSelectionRenderer? selectionRenderer;
     private BlockSchematic? activeSchematic;
     private string? activeName;
+    private string? activeLibraryPath;
     private MatchingMode activeMode;
     private Int3 activeAnchorOffset = new();
     private BlueprintDocument? activeDocument;
@@ -132,6 +133,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void OnMouseWheelMove(MouseWheelEventArgs args)
     {
+        if (Windows.EditingBlueprint) return;
         // Let the progress HUD's material list consume the wheel before the
         // stick tool mode/selection handler sees it.
         if (activeHud?.IsMouseOverMaterials() == true) return;
@@ -355,7 +357,7 @@ public sealed class BuildwrightModSystem : ModSystem
             (stack.Id == 2644 || string.Equals(stack.Collectible?.Code?.ToString(), "game:stick", StringComparison.OrdinalIgnoreCase)));
     }
 
-    private bool IsToolInputActive() => config.ToolItemEnabled && !config.ToolMode.IsDisabled() &&
+    private bool IsToolInputActive() => !Windows.EditingBlueprint && config.ToolItemEnabled && !config.ToolMode.IsDisabled() &&
         IsProjectionStickHeld() && capi?.Input.MouseGrabbed == true;
 
     private bool ShouldShowControlHud() => config.ToolItemEnabled && !config.ToolMode.IsDisabled() && IsProjectionStickHeld();
@@ -527,12 +529,17 @@ public sealed class BuildwrightModSystem : ModSystem
         Register(api, "buildwright-tool-execute", BuildwrightLang.Get("hotkey.tool-execute"), GlKeys.Enter, BeginToolOperation, true, true);
     }
 
-    private static void Register(ICoreClientAPI api, string code, string name, GlKeys key, Action action,
+    private void Register(ICoreClientAPI api, string code, string name, GlKeys key, Action action,
         bool ctrl = false, bool shift = false, bool alt = false)
     {
         api.Input.RegisterHotKey(code, name, key, HotkeyType.CharacterControls,
             altPressed: alt, ctrlPressed: ctrl, shiftPressed: shift);
-        api.Input.SetHotKeyHandler(code, _ => { action(); return true; });
+        api.Input.SetHotKeyHandler(code, _ =>
+        {
+            if (Windows.EditingBlueprint) return false;
+            action();
+            return true;
+        });
     }
 
     private void ToggleToolItem()
@@ -1069,12 +1076,14 @@ public sealed class BuildwrightModSystem : ModSystem
         catch (Exception ex) { return TextCommandResult.Error($"[Buildwright] Delete failed: {ex.Message}"); }
     }
 
-    private BlueprintDocument LoadDocument(string name)
+    private string BlueprintPathForName(string name)
     {
         if (repository == null) throw new InvalidOperationException("Repository unavailable.");
-        var vsbp = repository.GetPath(name, BlueprintFileKind.BuildwrightZip);
-        return new BlueprintCodec().Read(File.Exists(vsbp) ? vsbp : repository.GetPath(name, BlueprintFileKind.NativeJson));
+        var kind = repository.Exists(name) ? BlueprintFileKind.BuildwrightZip : BlueprintFileKind.NativeJson;
+        return Path.GetFileName(repository.GetPath(name, kind));
     }
+
+    private BlueprintDocument LoadDocument(string name) => repository!.LoadPath(BlueprintPathForName(name));
 
     private void ShowCompatibilityWarnings(BlueprintDocument document)
     {
@@ -1096,11 +1105,8 @@ public sealed class BuildwrightModSystem : ModSystem
         if (requested.HasValue) activeMode = requested.Value;
         try
         {
-            BlueprintDocument document;
-            var vsbpPath = repository.GetPath(name, BlueprintFileKind.BuildwrightZip);
-            if (File.Exists(vsbpPath)) document = new BlueprintCodec().Read(vsbpPath);
-            else document = new BlueprintCodec().Read(repository.GetPath(name, BlueprintFileKind.NativeJson));
-            StartGhost(name, document);
+            var path = BlueprintPathForName(name);
+            StartGhost(name, repository.LoadPath(path), path);
             return TextCommandResult.Success($"[Buildwright] Loaded '{name}'. Aim at a block and use Ctrl+Shift+P to lock it.");
         }
         catch (Exception ex)
@@ -1110,7 +1116,7 @@ public sealed class BuildwrightModSystem : ModSystem
         }
     }
 
-    private void StartGhost(string name, BlueprintDocument document)
+    private void StartGhost(string name, BlueprintDocument document, string path)
     {
         if (capi == null) return;
         ClearGhost();
@@ -1125,6 +1131,7 @@ public sealed class BuildwrightModSystem : ModSystem
         clipAxis = null;
         activeAnchorOffset = anchorOffset;
         activeName = name;
+        activeLibraryPath = path;
         var entityClasses = document.BlockEntities.ToDictionary(record => RegionCapture.Pack(record.Position.X, record.Position.Y, record.Position.Z),
             record => record.EntityClass ?? string.Empty);
         var compatData = document.BlockEntities.ToDictionary(
@@ -1143,7 +1150,7 @@ public sealed class BuildwrightModSystem : ModSystem
         capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.ghost-ready", name));
     }
 
-    private static BlockSchematic ParseSchematic(BlueprintDocument document)
+    internal static BlockSchematic ParseSchematic(BlueprintDocument document)
     {
         var error = string.Empty;
         BlockSchematic.BlockRemaps ??= new Dictionary<string, Dictionary<string, string>>();
@@ -1458,8 +1465,7 @@ public sealed class BuildwrightModSystem : ModSystem
         var oldFloating = activeRenderer.IsFloating;
         var oldRotation = activeRenderer.RotationQuarterTurns;
         var oldMirror = activeRenderer.Mirror;
-        var oldLayers = activeRenderer.VisibleLayers;
-        activeRenderer.Dispose();
+        var oldLayers = activeRenderer.VisibleLayers == activeMesh?.LayerCount ? int.MaxValue : activeRenderer.VisibleLayers;
         var entityClasses = activeDocument.BlockEntities.ToDictionary(record => RegionCapture.Pack(record.Position.X, record.Position.Y, record.Position.Z),
             record => record.EntityClass ?? string.Empty);
         var compatData = activeDocument.BlockEntities.ToDictionary(
@@ -1469,11 +1475,14 @@ public sealed class BuildwrightModSystem : ModSystem
         var terrain = BlueprintTerrainProjection.TryCreate(capi, activeSchematic, oldOrigin, includeCell);
         var beamGuides = BuildwrightSupportBeamGuideMesh.TryCreate(capi, activeDocument,
             activeSchematic.SizeY, BuildClipCell());
-        activeMesh = new BuildwrightGhostMesh(capi, activeSchematic, Math.Clamp(config.GhostAlpha, 0.05f, 1f),
+        var mesh = new BuildwrightGhostMesh(capi, activeSchematic, Math.Clamp(config.GhostAlpha, 0.05f, 1f),
             includeCell, activeDocument.ChiselData, entityClasses, compatData,
             terrain == null ? null : BlueprintTerrainProjection.RequiresTerrainPipeline, oldOrigin);
-        activeRenderer = new BuildwrightGhostRenderer(capi, activeMesh, oldOrigin, activeAnchorOffset,
+        var renderer = new BuildwrightGhostRenderer(capi, mesh, oldOrigin, activeAnchorOffset,
             ResolveAnchorFace(activeDocument), config.RenderDistanceBlocks, terrain, beamGuides);
+        activeRenderer.Dispose();
+        activeMesh = mesh;
+        activeRenderer = renderer;
         activeRenderer.SetMatchingMode(activeMode);
         activeRenderer.SetRotation(oldRotation);
         activeRenderer.SetMirror(oldMirror);
@@ -1820,6 +1829,61 @@ public sealed class BuildwrightModSystem : ModSystem
     }
 
     internal void WorkspaceOpenLibrary() => OpenLibrary();
+
+    internal void WorkspaceOpenBlockEditor(string? name = null)
+    {
+        if (repository == null || capi == null) return;
+        if (string.IsNullOrWhiteSpace(name) && activeLibraryPath == null)
+        {
+            if (libraryDialog?.IsOpened() != true) OpenLibrary();
+            return;
+        }
+        try
+        {
+            string path = string.IsNullOrWhiteSpace(name) ? activeLibraryPath! : BlueprintPathForName(name.Trim());
+            var result = OpenBlockEditor(path);
+            if (!result.Success) capi.ShowChatMessage("[Buildwright] " + result.Message);
+        }
+        catch (Exception ex) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); }
+    }
+
+    internal LibraryOperationResult OpenBlockEditor(string path)
+    {
+        if (repository == null || capi == null) return LibraryOperationResult.Fail(BuildwrightLang.Get("ui.library.select-file"));
+        if (Windows.EditingBlueprint) return LibraryOperationResult.Ok(string.Empty);
+        try
+        {
+            var document = repository.LoadPath(path);
+            var session = new BlueprintBlockEditSession(document,
+                code => capi.World.GetBlock(new AssetLocation(code))?.ForFluidsLayer == true,
+                (payload, offset) => BlueprintBlockEditorDialog.ShiftEntity(capi, payload, offset));
+            var editor = new BlueprintBlockEditorDialog(capi, this, path, session, edited =>
+            {
+                repository.SavePath(path, edited, overwrite: true);
+                libraryDialog?.RefreshAfterEdit();
+                if (path == activeLibraryPath) RefreshEditedProjection(edited);
+            });
+            if (!editor.TryOpen()) { editor.Dispose(); return LibraryOperationResult.Fail(BuildwrightLang.Get("ui.library.select-file")); }
+            return LibraryOperationResult.Ok(string.Empty);
+        }
+        catch (Exception ex) { return LibraryOperationResult.Fail(BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); }
+    }
+
+    private void RefreshEditedProjection(BlueprintDocument edited)
+    {
+        try
+        {
+            activeSchematic = ParseSchematic(edited);
+            activeDocument = edited;
+            activeAnchorOffset = edited.Metadata.AnchorOffset;
+            RebuildGhost();
+        }
+        catch (Exception ex)
+        {
+            ClearGhost();
+            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message));
+        }
+    }
 
     internal void WorkspaceImportBlueprint(string path, string name)
     {
@@ -2183,7 +2247,7 @@ public sealed class BuildwrightModSystem : ModSystem
         catch (Exception exception) { return LibraryOperationResult.Fail("删除失败：" + exception.Message); }
     }
 
-    private static string ExportDirectory => Path.Combine(GamePaths.DataPath, "Buildwright", "Exports");
+    internal static string ExportDirectory => Path.Combine(GamePaths.DataPath, "Buildwright", "Exports");
 
     internal void OpenExportDirectory()
     {
@@ -2283,8 +2347,12 @@ public sealed class BuildwrightModSystem : ModSystem
 
     internal void LoadBlueprintFromLibrary(string name)
     {
-        if (capi == null) return;
-        try { StartGhost(name, LoadDocument(name)); }
+        if (capi == null || repository == null) return;
+        try
+        {
+            var path = BlueprintPathForName(name);
+            StartGhost(name, repository.LoadPath(path), path);
+        }
         catch (Exception ex) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); }
     }
 
@@ -2294,7 +2362,7 @@ public sealed class BuildwrightModSystem : ModSystem
         try
         {
             var document = repository.LoadPath(path);
-            StartGhost(document.Metadata.Name, document);
+            StartGhost(document.Metadata.Name, document, path);
         }
         catch (Exception ex) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); }
     }
@@ -2340,6 +2408,7 @@ public sealed class BuildwrightModSystem : ModSystem
         activeMesh = null;
         activeSchematic = null;
         activeName = null;
+        activeLibraryPath = null;
         activeAnchorOffset = new Int3();
         activeDocument = null;
         gridStart = null;

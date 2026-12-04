@@ -53,6 +53,7 @@ internal sealed class BuildwrightWorkspaceDialog : BuildwrightImGuiDialog
             case BuildwrightWorkspacePage.Dashboard:
                 Action("dock.selection", () => Open(BuildwrightWorkspacePage.Selection));
                 Action("dock.library", owner.WorkspaceOpenLibrary);
+                ActionButton("ui.editor.title", () => owner.WorkspaceOpenBlockEditor());
                 Action("blueprints-title", () => Open(BuildwrightWorkspacePage.Blueprints));
                 Action("dock.projection", () => Open(BuildwrightWorkspacePage.Projection));
                 Action("dock.build", () => Open(BuildwrightWorkspacePage.Build));
@@ -76,6 +77,7 @@ internal sealed class BuildwrightWorkspaceDialog : BuildwrightImGuiDialog
             case BuildwrightWorkspacePage.Blueprints:
                 Field("blueprint-name", ref blueprintName);
                 Action("load-preview", () => owner.WorkspaceLoadBlueprint(blueprintName));
+                ActionButton("ui.editor.open", () => owner.WorkspaceOpenBlockEditor(blueprintName));
                 Action("open-library", owner.WorkspaceOpenLibrary);
                 Field("import-path", ref importPath);
                 Action("import", () => owner.WorkspaceImportBlueprint(importPath, blueprintName));

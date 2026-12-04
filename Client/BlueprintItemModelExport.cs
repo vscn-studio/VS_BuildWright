@@ -142,7 +142,10 @@ internal static class BlueprintItemModelExport
         return cuboids == null || materials == null ? null : new ChiselVoxelData
         {
             Position = position, BlockIds = materials, VoxelCuboids = cuboids,
-            DecorIds = (tree["decorIds"] as IntArrayAttribute)?.value
+            DecorIds = (tree["decorIds"] as IntArrayAttribute)?.value,
+            OriginalVoxelCuboids = (tree["originalCuboids"] as IntArrayAttribute)?.AsUint ?? [BlueprintSculpt.FullCube],
+            Rotation = ((tree.GetInt("rotation", 360 << 10) >> 10) & 1023) - 360,
+            DecorRotations = tree.GetInt("decorRot")
         };
     }
 }

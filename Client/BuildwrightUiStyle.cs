@@ -75,7 +75,7 @@ internal sealed class BuildwrightFlatButton : GuiElementTextButton
             pressedState ? 1.0 : 0.72,
             disabledState ? 0.14 : highlighted ? 0.36 : 0.22);
         context.Fill();
-        GuiElement.GenerateTexture(api, surface, ref texture.TextureId);
+        api.Gui.LoadOrUpdateCairoTexture(surface, true, ref texture);
     }
 
     public override void RenderInteractiveElements(float deltaTime)

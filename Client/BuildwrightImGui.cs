@@ -12,12 +12,15 @@ internal sealed class BuildwrightImGui : IDisposable
     private readonly ICoreClientAPI api;
     private readonly ImGuiModSystem renderer;
     private readonly List<BuildwrightImGuiDialog> windows = [];
+    private readonly Queue<IDisposable> retired = new();
     private readonly BuildwrightImGuiFont font = new();
     private readonly BuildwrightImGuiInput input;
     private bool leaving;
     private bool closing;
     private bool disposed;
     public bool PlayerControl { get; private set; }
+    private BlueprintBlockEditorDialog? Editor => windows.OfType<BlueprintBlockEditorDialog>().FirstOrDefault(w => w.IsOpened());
+    public bool EditingBlueprint => Editor != null;
     public bool AnyOpened => windows.Any(w => w.IsOpened());
     public bool CanOpen => !leaving && !closing && !disposed;
 
@@ -39,6 +42,15 @@ internal sealed class BuildwrightImGui : IDisposable
         windows.Add(window);
     }
     public void Remove(BuildwrightImGuiDialog window) => windows.Remove(window);
+    public void ReleaseAfterFrame(IDisposable resource)
+    {
+        if (leaving || disposed) resource.Dispose();
+        else retired.Enqueue(resource);
+    }
+    private void ReleaseRetired()
+    {
+        while (retired.TryDequeue(out var resource)) resource.Dispose();
+    }
     public void Show() { PlayerControl = false; renderer.Show(); }
     public void SetPlayerControl(bool enabled)
     {
@@ -48,6 +60,7 @@ internal sealed class BuildwrightImGui : IDisposable
 
     private CallbackGUIStatus Draw(float dt)
     {
+        ReleaseRetired();
         if (leaving || !api.PlayerReadyFired || !AnyOpened) return CallbackGUIStatus.Closed;
         bool pushed = font.Push(api.Logger);
         try
@@ -55,10 +68,17 @@ internal sealed class BuildwrightImGui : IDisposable
             using var inputScope = input.Use();
             using var theme = BuildwrightImGuiTheme.Use();
             // Actions can create, close or dispose other windows while drawing.
-            foreach (var window in windows.ToArray())
+            if (Editor is { } editor)
             {
-                bool confirming = windows.OfType<BuildwrightConfirmDialog>().Any(w => w.IsOpened());
-                if (window.IsOpened()) window.Draw(PlayerControl || (confirming && window is not BuildwrightConfirmDialog));
+                editor.DrawWorkspace();
+            }
+            else
+            {
+                foreach (var window in windows.ToArray())
+                {
+                    bool confirming = windows.OfType<BuildwrightConfirmDialog>().Any(w => w.IsOpened());
+                    if (window.IsOpened()) window.Draw(PlayerControl || (confirming && window is not BuildwrightConfirmDialog));
+                }
             }
         }
         finally { if (pushed) ImGui.PopFont(); }
@@ -68,12 +88,17 @@ internal sealed class BuildwrightImGui : IDisposable
 
     private void CloseAll()
     {
+        if (!leaving && Editor is { } editor)
+        {
+            editor.RequestClose();
+            if (editor.IsOpened()) { renderer.Show(); return; }
+        }
         closing = true;
         try { foreach (var window in windows.ToArray()) window.TryClose(); }
         finally { PlayerControl = false; closing = false; }
     }
 
-    private void LeaveWorld() { leaving = true; CloseAll(); }
+    private void LeaveWorld() { leaving = true; CloseAll(); ReleaseRetired(); }
 
     public void Dispose()
     {
@@ -83,6 +108,7 @@ internal sealed class BuildwrightImGui : IDisposable
         renderer.Closed -= CloseAll;
         api.Event.LeaveWorld -= LeaveWorld;
         foreach (var window in windows.ToArray()) window.Dispose();
+        ReleaseRetired();
         font.Dispose();
         input.Dispose();
     }
@@ -98,6 +124,7 @@ internal abstract class BuildwrightImGuiDialog : IDisposable
     protected abstract string WindowId { get; }
     protected abstract string WindowTitle { get; }
     protected virtual Vector2 DefaultSize => new(620, 500);
+    protected virtual Vector2 MinimumSize => new(300, 180);
     protected virtual Vector2 DefaultPosition => new(0.5f);
     protected virtual bool CanShow => true;
 
@@ -126,6 +153,7 @@ internal abstract class BuildwrightImGuiDialog : IDisposable
 
     public virtual void OnGuiOpened() { }
     public virtual void OnGuiClosed() { }
+    internal virtual void RequestClose() => TryClose();
 
     internal void Draw(bool playerControl)
     {
@@ -135,7 +163,7 @@ internal abstract class BuildwrightImGuiDialog : IDisposable
         ImGui.SetNextWindowViewport(viewport.ID);
         ImGui.SetNextWindowSize(size, ImGuiCond.FirstUseEver);
         ImGui.SetNextWindowPos(viewport.Pos + viewport.Size * DefaultPosition, ImGuiCond.FirstUseEver, DefaultPosition);
-        ImGui.SetNextWindowSizeConstraints(Vector2.Min(new(300, 180), viewport.Size), viewport.Size);
+        ImGui.SetNextWindowSizeConstraints(Vector2.Min(MinimumSize, viewport.Size), viewport.Size);
         if (focusNextFrame) { ImGui.SetNextWindowFocus(); focusNextFrame = false; }
         bool keepOpen = opened;
         var flags = ImGuiWindowFlags.NoDocking;
@@ -143,7 +171,7 @@ internal abstract class BuildwrightImGuiDialog : IDisposable
         bool visible = ImGui.Begin(WindowTitle + "###" + WindowId, ref keepOpen, flags);
         try { if (visible) DrawContent(); }
         finally { ImGui.End(); }
-        if (!keepOpen) TryClose();
+        if (!keepOpen) RequestClose();
     }
 
     protected abstract void DrawContent();

@@ -62,7 +62,7 @@ public static class BlueprintEditor
 
         WriteBlocks(document.Schematic, blocks);
         WriteDecors(document.Schematic, decors);
-        RewriteSchematicBlockEntities(document.Schematic, position =>
+        RewriteCellMetadata(document.Schematic, position =>
             InRange(position, minInclusive, maxExclusive) ? Subtract(position, minInclusive) : null);
         document.BlockEntities = document.BlockEntities
             .Where(record => InRange(record.Position, minInclusive, maxExclusive))
@@ -253,7 +253,7 @@ public static class BlueprintEditor
             throw new ArgumentOutOfRangeException(nameof(offset), "Move would place content outside the blueprint volume.");
         WriteBlocks(document.Schematic, shiftedBlocks);
         WriteDecors(document.Schematic, shiftedDecors);
-        RewriteSchematicBlockEntities(document.Schematic, position => Add(position, offset));
+        RewriteCellMetadata(document.Schematic, position => Add(position, offset));
         document.BlockEntities = document.BlockEntities.Select(record => Copy(record, Add(record.Position, offset))).ToList();
         document.ChiselData = document.ChiselData.Select(record => Copy(record, Add(record.Position, offset))).ToList();
     }
@@ -306,18 +306,24 @@ public static class BlueprintEditor
         schematic["DecorIds"] = ids;
     }
 
-    private static void RewriteSchematicBlockEntities(JObject schematic, Func<Int3, Int3?> map)
+    private static void RewriteCellMetadata(JObject schematic, Func<Int3, Int3?> map)
     {
-        var source = schematic["BlockEntities"] as JObject;
-        if (source == null) return;
-        var replacement = new JObject();
-        foreach (var property in source.Properties())
+        foreach (string key in new[] { "BlockEntities", "ModData" })
         {
-            if (!uint.TryParse(property.Name, out var packed)) continue;
-            var mapped = map(Unpack(packed));
-            if (mapped != null) replacement[Pack(mapped).ToString()] = property.Value.DeepClone();
+            if (schematic[key] is not JObject source) continue;
+            var replacement = new JObject();
+            foreach (var property in source.Properties())
+            {
+                if (!uint.TryParse(property.Name, out var packed)) continue;
+                var mapped = map(Unpack(packed));
+                if (mapped != null) replacement[Pack(mapped).ToString()] = property.Value.DeepClone();
+            }
+            schematic[key] = replacement;
         }
-        schematic["BlockEntities"] = replacement;
+        if (schematic["BuildwrightGroups"] is JArray groups)
+            foreach (var group in groups.OfType<JObject>())
+                if (group["cells"] is JArray cells)
+                    group["cells"] = new JArray(cells.Values<uint>().Select(p => map(Unpack(p))).OfType<Int3>().Select(Pack));
     }
 
     private static void SetDimensions(BlueprintDocument document, Int3 dimensions)
@@ -349,9 +355,9 @@ public static class BlueprintEditor
     private static bool InRange(Int3 position, Int3 min, Int3 max) => position.X >= min.X && position.X < max.X && position.Y >= min.Y && position.Y < max.Y && position.Z >= min.Z && position.Z < max.Z;
     private static Int3 Add(Int3 left, Int3 right) => new(left.X + right.X, left.Y + right.Y, left.Z + right.Z);
     private static Int3 Subtract(Int3 left, Int3 right) => new(left.X - right.X, left.Y - right.Y, left.Z - right.Z);
-    private static uint Pack(Int3 position) => ((uint)position.X & CoordinateMask) | (((uint)position.Z & CoordinateMask) << 10) | (((uint)position.Y & CoordinateMask) << 20);
-    private static Int3 Unpack(uint packed) => new((int)(packed & CoordinateMask), (int)((packed >> 20) & CoordinateMask), (int)((packed >> 10) & CoordinateMask));
-    private static BlockEntityRecord Copy(BlockEntityRecord source, Int3 position) => new()
+    internal static uint Pack(Int3 position) => ((uint)position.X & CoordinateMask) | (((uint)position.Z & CoordinateMask) << 10) | (((uint)position.Y & CoordinateMask) << 20);
+    internal static Int3 Unpack(uint packed) => new((int)(packed & CoordinateMask), (int)((packed >> 20) & CoordinateMask), (int)((packed >> 10) & CoordinateMask));
+    internal static BlockEntityRecord Copy(BlockEntityRecord source, Int3 position) => new()
     {
         Position = position,
         EntityClass = source.EntityClass,
@@ -363,7 +369,7 @@ public static class BlueprintEditor
             Data = payload.Data.DeepClone()
         }).ToList()
     };
-    private static ChiselVoxelData Copy(ChiselVoxelData source, Int3 position) => new() { Position = position, BlockIds = source.BlockIds.ToArray(), VoxelCuboids = source.VoxelCuboids.ToArray(), OriginalVoxelCuboids = source.OriginalVoxelCuboids.ToArray(), DecorIds = source.DecorIds?.ToArray(), DecorRotations = source.DecorRotations, Rotation = source.Rotation };
+    internal static ChiselVoxelData Copy(ChiselVoxelData source, Int3 position) => new() { Position = position, BlockIds = source.BlockIds.ToArray(), VoxelCuboids = source.VoxelCuboids.ToArray(), OriginalVoxelCuboids = source.OriginalVoxelCuboids.ToArray(), DecorIds = source.DecorIds?.ToArray(), DecorRotations = source.DecorRotations, Rotation = source.Rotation };
 
     private readonly record struct BlockEntry(Int3 Position, int BlockId);
     private readonly record struct DecorEntry(Int3 Position, JToken DecorId);

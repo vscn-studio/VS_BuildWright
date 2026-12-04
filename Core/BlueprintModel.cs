@@ -98,6 +98,7 @@ public sealed class BlueprintDocument
     public JObject Schematic { get; set; } = new();
     public List<BlockEntityRecord> BlockEntities { get; set; } = new();
     public List<ChiselVoxelData> ChiselData { get; set; } = new();
+    internal JObject? NativeEnvelope { get; set; }
 
     public string DisplayName => Metadata.Name;
 }

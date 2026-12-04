@@ -56,6 +56,7 @@ Test-Package 'buildwright' 'Buildwright.dll' 'Client' @{
     'COPYRIGHT.md' = 'COPYRIGHT.md'
     'LICENSE' = 'LICENSE'
     'LICENSE-Fieldwright.txt' = 'LICENSE-Fieldwright.txt'
+    'LICENSE-QPTech.txt' = 'LICENSE-QPTech.txt'
     'assets/buildwright/lang/en.json' = 'assets/buildwright/lang/en.json'
     'assets/buildwright/lang/zh-cn.json' = 'assets/buildwright/lang/zh-cn.json'
 }

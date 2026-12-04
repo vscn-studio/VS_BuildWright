@@ -330,7 +330,7 @@ internal sealed class BuildwrightMaterialList : GuiElementControl
     private readonly Action<int> scrollChanged;
     private readonly System.Func<int> maximumScrollProvider;
     private readonly System.Func<string, ItemStack?> stackResolver;
-    private readonly LoadedTexture textTexture;
+    private LoadedTexture textTexture;
     private bool draggingScrollbar;
 
     public BuildwrightMaterialList(ICoreClientAPI capi, ElementBounds bounds,
@@ -491,7 +491,7 @@ internal sealed class BuildwrightMaterialList : GuiElementControl
             context.Rectangle(trackX, thumbY, GuiElement.scaled(3), thumbHeight);
             context.Fill();
         }
-        GuiElement.GenerateTexture(api, image, ref textTexture.TextureId);
+        api.Gui.LoadOrUpdateCairoTexture(image, true, ref textTexture);
     }
 
     private static void DrawFullText(Context context, string text, double x, double y, double maxWidth)

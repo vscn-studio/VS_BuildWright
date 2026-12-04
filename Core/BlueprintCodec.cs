@@ -42,29 +42,42 @@ public sealed class BlueprintCodec : IBlueprintCodec
     public void Write(string path, BlueprintDocument document, bool overwrite = false)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        if (File.Exists(path))
-        {
-            if (!overwrite) throw new IOException($"Blueprint already exists: {path}");
-            File.Copy(path, path + ".bak", true);
-        }
-
+        bool exists = File.Exists(path);
+        if (exists && !overwrite) throw new IOException($"Blueprint already exists: {path}");
         NormalizeMetadata(document);
-        if (Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
+        var tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            File.WriteAllText(path, document.Schematic.ToString(Formatting.Indented));
-            return;
+            if (Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                var json = document.Schematic;
+                if (exists && document.NativeEnvelope?.DeepClone() is JObject envelope)
+                {
+                    envelope["schematic"] = json.DeepClone();
+                    envelope["anchorOffset"] = JObject.FromObject(document.Metadata.AnchorOffset);
+                    json = envelope;
+                }
+                else if (exists && (json["anchorOffset"] != null || document.Metadata.AnchorOffset is not { X: 0, Y: 0, Z: 0 }))
+                {
+                    // Bare schematics can carry the editor anchor as an extension.
+                    // Vintage Story continues to read SizeX/Indices/etc. at the root.
+                    json = (JObject)json.DeepClone();
+                    json["anchorOffset"] = JObject.FromObject(document.Metadata.AnchorOffset);
+                }
+                File.WriteAllText(tempPath, json.ToString(Formatting.Indented));
+            }
+            else
+            {
+                using var archive = ZipFile.Open(tempPath, ZipArchiveMode.Create);
+                WriteJsonEntry(archive, ManifestEntry, document.Metadata);
+                WriteJsonEntry(archive, SchematicEntry, document.Schematic);
+                if (document.BlockEntities.Count > 0) WriteJsonEntry(archive, BlockEntitiesEntry, document.BlockEntities);
+                if (document.ChiselData.Count > 0) WriteJsonEntry(archive, ChiselEntry, document.ChiselData);
+            }
+            if (exists) File.Replace(tempPath, path, path + ".bak");
+            else File.Move(tempPath, path);
         }
-
-        var tempPath = path + ".tmp";
-        if (File.Exists(tempPath)) File.Delete(tempPath);
-        using (var archive = ZipFile.Open(tempPath, ZipArchiveMode.Create))
-        {
-            WriteJsonEntry(archive, ManifestEntry, document.Metadata);
-            WriteJsonEntry(archive, SchematicEntry, document.Schematic);
-            if (document.BlockEntities.Count > 0) WriteJsonEntry(archive, BlockEntitiesEntry, document.BlockEntities);
-            if (document.ChiselData.Count > 0) WriteJsonEntry(archive, ChiselEntry, document.ChiselData);
-        }
-        File.Move(tempPath, path, true);
+        finally { File.Delete(tempPath); }
     }
 
     private static BlueprintDocument ReadJson(string path)
@@ -72,7 +85,8 @@ public sealed class BlueprintCodec : IBlueprintCodec
         var parsed = JObject.Parse(File.ReadAllText(path));
         if (parsed["schematic"] is JObject wrapped)
         {
-            var doc = new BlueprintDocument { Schematic = wrapped };
+            parsed.Remove("schematic");
+            var doc = new BlueprintDocument { Schematic = wrapped, NativeEnvelope = parsed };
             doc.Metadata.Name = Path.GetFileNameWithoutExtension(path);
             if (parsed["anchorOffset"]?.ToObject<Int3>() is { } offset) doc.Metadata.AnchorOffset = offset;
             doc.Metadata.AnchorFace = parsed["anchorFace"]?.Value<string>();
@@ -83,7 +97,12 @@ public sealed class BlueprintCodec : IBlueprintCodec
         var bare = new BlueprintDocument
         {
             Schematic = parsed,
-            Metadata = new BlueprintMetadata { Name = Path.GetFileNameWithoutExtension(path) }
+            Metadata = new BlueprintMetadata
+            {
+                Name = Path.GetFileNameWithoutExtension(path),
+                AnchorOffset = parsed["anchorOffset"]?.ToObject<Int3>() ?? new(),
+                AnchorFace = parsed["anchorFace"]?.Value<string>()
+            }
         };
         NormalizeMetadata(bare);
         return bare;
@@ -126,14 +145,14 @@ public sealed class BlueprintCodec : IBlueprintCodec
         if (document.Metadata.Dimensions.Z <= 0) document.Metadata.Dimensions.Z = schematic["SizeZ"]?.Value<int>() ?? 0;
         if (string.IsNullOrWhiteSpace(document.Metadata.GameVersion)) document.Metadata.GameVersion = schematic["GameVersion"]?.Value<string>() ?? string.Empty;
         if (document.Metadata.BlockCount <= 0) document.Metadata.BlockCount = schematic["Indices"]?.Count() ?? 0;
-        if (document.Metadata.MaterialCount <= 0) document.Metadata.MaterialCount = schematic["BlockCodes"]?.Count() ?? 0;
+        if (document.Metadata.MaterialCount <= 0) document.Metadata.MaterialCount = BlueprintBlockEditSession.CountMaterials(document);
         if (schematic["BlockEntities"] is JObject { Count: > 0 } && !document.Metadata.Capabilities.Contains("blockentities"))
             document.Metadata.Capabilities.Add("blockentities");
         if (document.ChiselData.Count > 0 && !document.Metadata.Capabilities.Contains("chisel-voxels"))
             document.Metadata.Capabilities.Add("chisel-voxels");
-        if (schematic["BlockCodes"] is JObject blockCodes)
+        foreach (var palette in new[] { schematic["BlockCodes"], schematic["ItemCodes"] }.OfType<JObject>())
         {
-            foreach (var value in blockCodes.Properties().Select(property => property.Value.ToObject<string>()))
+            foreach (var value in palette.Properties().Select(property => property.Value.ToObject<string>()))
             {
                 if (string.IsNullOrWhiteSpace(value)) continue;
                 var domain = value.Contains(':') ? value[..value.IndexOf(':')] : "game";

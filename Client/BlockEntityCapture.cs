@@ -197,6 +197,7 @@ internal static class BlockEntityCapture
             if (string.IsNullOrWhiteSpace(block.EntityClass) || string.IsNullOrWhiteSpace(ascii85)) return null;
             var tree = Decode(ascii85);
             if (tree == null) return null;
+            if (block is BlockGroundStorage) return GroundStorageMesh(capi, schematic, tree);
             var containerMesh = TryBuildContainerMesh(capi, block, tree);
             if (containerMesh != null) return containerMesh;
             var trapdoorMesh = TryBuildTrapdoorMesh(capi, block, tree);
@@ -445,6 +446,47 @@ internal static class BlockEntityCapture
             catch (Exception exception) { last = exception; }
         }
         throw last ?? new InvalidOperationException("No block entity class was available.");
+    }
+
+    private static MeshData? GroundStorageMesh(ICoreClientAPI capi, BlockSchematic schematic, ITreeAttribute tree)
+    {
+        var slots = tree.GetTreeAttribute("inventory")?.GetTreeAttribute("slots");
+        if (slots == null) return null;
+        MeshData? result = null;
+        foreach (var pair in slots)
+        {
+            if (!int.TryParse(pair.Key,out int slot) || pair.Value is not ItemstackAttribute { value: { } stack }) continue;
+            var palette = stack.Class == EnumItemClass.Item ? schematic.ItemCodes : schematic.BlockCodes;
+            if (palette?.TryGetValue(stack.Id,out var code) != true) continue;
+            CollectibleObject? collectible = stack.Class == EnumItemClass.Item ? capi.World.GetItem(code) : capi.World.GetBlock(code);
+            if (collectible?.Id is not > 0) continue;
+            var props = tree.GetBool("forceStorageProps") && tree.GetString("storageProps") is { } forced
+                ? JsonUtil.FromString<GroundStorageProperties>(forced)
+                : collectible.GetBehavior<CollectibleBehaviorGroundStorable>()?.StorageProps;
+            var layout = (EnumGroundStorageLayout)tree.GetInt("overrideLayout",(int)(props?.Layout ?? EnumGroundStorageLayout.SingleCenter));
+            MeshData mesh;
+            if (layout == EnumGroundStorageLayout.Stacking && props?.StackingModel != null &&
+                Shape.TryGet(capi,props.StackingModel.Clone().WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json")) is { } shape)
+            {
+                int elements = props.CuboidsPerModel * (int)Math.Ceiling(stack.StackSize / (double)Math.Max(1,props.ItemsPerModel));
+                capi.Tesselator.TesselateShape(collectible,shape,out mesh,quantityElements:elements);
+            }
+            else
+            {
+                if (collectible is Item item) capi.Tesselator.TesselateItem(item,out mesh);
+                else capi.Tesselator.TesselateBlock((Block)collectible,out mesh);
+                if (collectible.Attributes?["groundStorageTransform"].AsObject<ModelTransform>() is { } transform)
+                { transform.EnsureDefaultValues(); mesh.ModelTransform(transform); }
+                if (collectible is Item flat && (flat.Shape == null || flat.Shape.VoxelizeTexture))
+                { mesh.Rotate(MathF.PI/2,0,0); mesh.Scale(.33f,.33f,.33f); mesh.Translate(0,-15f/32,0); }
+            }
+            if (layout == EnumGroundStorageLayout.Quadrants) mesh.Translate(slot/2*.5f-.25f,0,slot%2*.5f-.25f);
+            else if (layout is EnumGroundStorageLayout.Halves or EnumGroundStorageLayout.WallHalves) mesh.Translate(slot*.5f-.25f,0,0);
+            mesh.Rotate(BlockCenter,0,tree.GetFloat("meshAngle"),0);
+            if (result == null) result = mesh;
+            else { result.AddMeshData(mesh); mesh.Dispose(); }
+        }
+        return result;
     }
 
     private static MeshData? TryBuildShapeAttributeMesh(ICoreClientAPI capi, Block block, ITreeAttribute tree)
