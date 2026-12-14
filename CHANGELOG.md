@@ -1,3 +1,13 @@
+# Buildwright 1.0.6
+
+## 中文
+
+- 客户端和服务端图标采用游戏中的 3×3×3 选区，右下角分别标有 CLIENT 和 SERVER。
+
+## English
+
+- Both mod icons show a 3×3×3 in-game selection, with CLIENT or SERVER in the lower-right corner.
+
 # Buildwright 1.0.5
 
 ## 中文

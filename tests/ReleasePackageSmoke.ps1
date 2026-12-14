@@ -1,4 +1,4 @@
-param([string]$Version = '1.0.5')
+param([string]$Version = '1.0.6')
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -53,6 +53,7 @@ function Test-Package([string]$modid, [string]$assembly, [string]$side, [hashtab
 Test-Package 'buildwright' 'Buildwright.dll' 'Client' @{
     'Buildwright.dll' = 'bin/Release/Mods/buildwright/Buildwright.dll'
     'modinfo.json' = 'modinfo.json'
+    'modicon.png' = 'modicon.png'
     'COPYRIGHT.md' = 'COPYRIGHT.md'
     'LICENSE' = 'LICENSE'
     'LICENSE-Fieldwright.txt' = 'LICENSE-Fieldwright.txt'
@@ -63,6 +64,7 @@ Test-Package 'buildwright' 'Buildwright.dll' 'Client' @{
 Test-Package 'buildwrightserver' 'BuildwrightServer.dll' 'Server' @{
     'BuildwrightServer.dll' = 'bin/Release/Mods/buildwrightserver/BuildwrightServer.dll'
     'modinfo.json' = 'BuildwrightServer/modinfo.json'
+    'modicon.png' = 'BuildwrightServer/modicon.png'
     'COPYRIGHT.md' = 'BuildwrightServer/COPYRIGHT.md'
     'LICENSE' = 'LICENSE'
 }

@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AssemblyName>BuildwrightServer</AssemblyName>
-    <ModVersion>1.0.5</ModVersion>
+    <ModVersion>1.0.6</ModVersion>
     <Version>$(ModVersion)</Version>
     <PackagePath>..\artifacts\buildwrightserver-$(ModVersion).zip</PackagePath>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
@@ -21,6 +21,7 @@
     <Compile Include="..\Shared\WorldOperationProtocol.cs" Link="Shared\WorldOperationProtocol.cs" />
     <Compile Include="..\Shared\BlueprintOrientation.cs" Link="Shared\BlueprintOrientation.cs" />
     <None Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="modicon.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="COPYRIGHT.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
@@ -36,6 +37,7 @@
     <RemoveDir Directories="$(ReleaseStage)" />
     <ItemGroup>
       <ReleaseFile Include="$(TargetPath);$(MSBuildProjectDirectory)\modinfo.json;$(MSBuildProjectDirectory)\COPYRIGHT.md;$(MSBuildProjectDirectory)\..\LICENSE" />
+      <ReleaseFile Include="$(MSBuildProjectDirectory)\modicon.png" />
     </ItemGroup>
     <MakeDir Directories="..\artifacts" />
     <Copy SourceFiles="@(ReleaseFile)" DestinationFolder="$(ReleaseStage)" />

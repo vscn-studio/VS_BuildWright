@@ -6,7 +6,7 @@
     "VSCN-Studio"
   ],
   "description": "Client-side blueprints, ghost projections and build progress tools.",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "side": "Client",
   "requiredOnClient": true,
   "requiredOnServer": false,

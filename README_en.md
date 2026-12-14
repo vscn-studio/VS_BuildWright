@@ -2,7 +2,7 @@
 
 Buildwright is a blueprint, projection, and build-progress mod for Vintage Story 1.22–1.23-pre.1. The client manages blueprints, projections, and model exports; the companion server component performs world operations that require server authority.
 
-Current open-source version: `1.0.5`. [Release notes](CHANGELOG.md)
+Current open-source version: `1.0.6`. [Release notes](CHANGELOG.md)
 
 ## Features
 
@@ -33,8 +33,8 @@ Open **Edit blocks** in the library or workbench. Drag the tool palette, invento
 
 Vintage Story 1.22–1.23-pre.1 uses VSImGui `1.2.7`. A Release build produces packages shared by both game versions:
 
-- `artifacts/buildwright-1.0.5.zip` for the client `Mods` directory.
-- `artifacts/buildwrightserver-1.0.5.zip` for the server `Mods` directory. The server package is also required in single-player.
+- `artifacts/buildwright-1.0.6.zip` for the client `Mods` directory.
+- `artifacts/buildwrightserver-1.0.6.zip` for the server `Mods` directory. The server package is also required in single-player.
 
 Do not extract both ZIPs into one directory, and remove older packages with the same mod id before installing an update.
 
@@ -56,7 +56,7 @@ dotnet build -c Release --no-restore `
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.5
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.6
 ```
 
 The Vintage Story Blockbench plugin at v0.12.4 resolves vanilla textures from an exported plugin JSON file. Development revision `60e9c10` infers the domain of unprefixed textures from the Shape file's directory, so the check below places the survival fixtures in `assets/survival/shapes/`. The editor's `.bbmodel` export embeds textures and can be opened from any directory.

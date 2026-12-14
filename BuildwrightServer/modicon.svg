@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Buildwright SERVER</title>
+  <desc id="desc">A 3×3×3 selection in perspective with a one-block red anchor and a green active corner.</desc>
+
+  <rect width="512" height="512" fill="#ffffff"/>
+
+  <g transform="translate(22 -4) scale(.89)">
+    <!-- Perspective, yaw 37°, elevation 24°, camera 10 blocks from center. -->
+    <!-- Top and side faces use Vintage Story shading factors 1, 0.75 and 0.6. -->
+    <g id="selection" opacity="0.1765">
+      <path fill="#f5faff" d="M235.57,21.00 488.46,65.05 303.70,153.55 23.54,82.92Z"/>
+      <path fill="#b7bbbf" d="M23.54,82.92 303.70,153.55 297.94,491.00 51.76,374.88Z"/>
+      <path fill="#939699" d="M303.70,153.55 488.46,65.05 463.13,344.54 297.94,491.00Z"/>
+    </g>
+    <g id="anchor" opacity="0.9020">
+      <path fill="#ff4646" d="M116.74,249.78 190.79,276.24 118.62,316.14 43.13,285.53Z"/>
+      <path fill="#bf3434" d="M43.13,285.53 118.62,316.14 124.61,409.24 51.76,374.88Z"/>
+      <path fill="#992a2a" d="M118.62,316.14 190.79,276.24 193.57,364.42 124.61,409.24Z"/>
+    </g>
+    <g id="active" opacity="0.9216">
+      <path fill="#46eb78" d="M395.08,48.79 488.46,65.05 436.93,89.73 339.36,70.78Z"/>
+      <path fill="#34b05a" d="M339.36,70.78 436.93,89.73 429.34,197.22 336.21,173.07Z"/>
+      <path fill="#2a8d48" d="M436.93,89.73 488.46,65.05 479.33,165.74 429.34,197.22Z"/>
+    </g>
+
+    <!-- Draw all twelve edges after the translucent faces. -->
+    <path fill="none" stroke="#ee363e" stroke-opacity="0.9216" stroke-width="6.74"
+          stroke-linejoin="round" d="M235.57,21.00 488.46,65.05 303.70,153.55 23.54,82.92Z
+                                     M238.21,267.99 463.13,344.54 297.94,491.00 51.76,374.88Z
+                                     M235.57,21.00 238.21,267.99 M488.46,65.05 463.13,344.54
+                                     M303.70,153.55 297.94,491.00 M23.54,82.92 51.76,374.88"/>
+  </g>
+
+  <g aria-label="SERVER" fill="#000" fill-rule="evenodd" transform="translate(279 448)">
+    <path transform="translate(0 0)" d="M31 14H21Q21 9 16 9T11 13Q11 16 20 19Q32 23 32 32Q32 46 16 46T0 31H11Q11 37 16 37T21 33Q21 30 12 27Q0 23 0 14Q0 0 16 0Q31 0 31 14Z"/>
+    <path transform="translate(37 0)" d="M0 0H28V9H11V18H26V27H11V37H28V46H0Z"/>
+    <path transform="translate(70 0)" d="M0 0H17Q32 0 32 15Q32 24 25 28L33 46H21L14 30H11V46H0ZM11 9V21H16Q21 21 21 15T16 9Z"/>
+    <path transform="translate(108 0)" d="M0 0H11L18 32L25 0H36L24 46H12Z"/>
+    <path transform="translate(149 0)" d="M0 0H28V9H11V18H26V27H11V37H28V46H0Z"/>
+    <path transform="translate(182 0)" d="M0 0H17Q32 0 32 15Q32 24 25 28L33 46H21L14 30H11V46H0ZM11 9V21H16Q21 21 21 15T16 9Z"/>
+  </g>
+</svg>

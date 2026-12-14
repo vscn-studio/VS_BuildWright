@@ -10,7 +10,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>Buildwright</RootNamespace>
     <AssemblyName>Buildwright</AssemblyName>
-    <ModVersion>1.0.5</ModVersion>
+    <ModVersion>1.0.6</ModVersion>
     <Version>$(ModVersion)</Version>
     <PackagePath>artifacts\buildwright-$(ModVersion).zip</PackagePath>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
@@ -30,6 +30,7 @@
     <Reference Include="SkiaSharp" HintPath="$(VintageStoryPath)\Lib\SkiaSharp.dll" Private="false" />
     <Reference Include="protobuf-net" HintPath="$(VintageStoryPath)\Lib\protobuf-net.dll" Private="false" />
     <None Include="modinfo.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="modicon.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="COPYRIGHT.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <None Include="LICENSE-Fieldwright.txt" CopyToOutputDirectory="PreserveNewest" />
@@ -59,6 +60,7 @@
     <RemoveDir Directories="$(ReleaseStage)" />
     <ItemGroup>
       <ReleaseRootFile Include="$(TargetPath);$(MSBuildProjectDirectory)\modinfo.json;$(MSBuildProjectDirectory)\COPYRIGHT.md;$(MSBuildProjectDirectory)\LICENSE;$(MSBuildProjectDirectory)\LICENSE-Fieldwright.txt;$(MSBuildProjectDirectory)\LICENSE-QPTech.txt" />
+      <ReleaseRootFile Include="$(MSBuildProjectDirectory)\modicon.png" />
       <ReleaseAsset Include="$(MSBuildProjectDirectory)\assets\**\*" />
     </ItemGroup>
     <MakeDir Directories="artifacts" />
