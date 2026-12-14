@@ -28,6 +28,10 @@ internal sealed class BuildwrightHud : HudElement
     internal const int MaterialRowHeight = 38;
     private const int MaxMaterialRows = 14;
     private readonly BuildwrightTracker tracker;
+    private readonly MatchingMode matchingMode;
+    private readonly BuildwrightControlHud? controls;
+    private (int Width, int Height, double Scale, int Offset, int Mask, GhostDisplayMode Display)? legendState;
+    internal System.Drawing.Rectangle LegendBounds { get; private set; }
     private readonly string title;
     private readonly IReadOnlyList<string> missingMods;
     private readonly Action<string> copyMaterials;
@@ -47,9 +51,11 @@ internal sealed class BuildwrightHud : HudElement
     public override bool Focusable => false;
     public override bool ShouldReceiveKeyboardEvents() => false;
 
-    public BuildwrightHud(ICoreClientAPI capi, BuildwrightTracker tracker, string title, Action<string> copyMaterials, BlueprintDocument? document, MatchingMode mode) : base(capi)
+    public BuildwrightHud(ICoreClientAPI capi, BuildwrightTracker tracker, string title, Action<string> copyMaterials, BlueprintDocument? document, MatchingMode mode, BuildwrightControlHud? controls) : base(capi)
     {
         this.tracker = tracker;
+        this.controls = controls;
+        matchingMode = mode;
         this.title = title;
         this.copyMaterials = copyMaterials;
         missingMods = document == null ? Array.Empty<string>() : BlueprintInspector.Inspect(document, capi.World, mode)
@@ -176,6 +182,7 @@ internal sealed class BuildwrightHud : HudElement
 
     public void Refresh()
     {
+        RefreshLegend();
         current = tracker.Current;
         if (width != CalculateWidth()
             || height != CalculateHeight() || guiScale != GuiElement.scaled(1))
@@ -201,6 +208,66 @@ internal sealed class BuildwrightHud : HudElement
         }
     }
 
+    internal static MarkKind[] LegendRows(MatchingMode mode, GhostDisplayMode display, bool hasCarvings, int mask = 0)
+    {
+        var kinds = new List<MarkKind>();
+        foreach (var kind in Enum.GetValues<MarkKind>())
+        {
+            if (kind >= MarkKind.Remove)
+            {
+                if (hasCarvings) kinds.Add(kind);
+                continue;
+            }
+            if (display == GhostDisplayMode.Missing && kind != MarkKind.Missing ||
+                display == GhostDisplayMode.Wrong && kind == MarkKind.Missing) continue;
+            if (kind is MarkKind.Missing or MarkKind.Wrong or MarkKind.Extra ||
+                (mask & (1 << (int)kind)) != 0 ||
+                mode == MatchingMode.Strict &&
+                (kind == MarkKind.Direction || kind == MarkKind.Data || kind == MarkKind.Carving && hasCarvings))
+                kinds.Add(kind);
+        }
+        return kinds.ToArray();
+    }
+
+    private void RefreshLegend()
+    {
+        // Part of the checklist HUD so toggling it also toggles the entire, non-scrolling legend.
+        const string key = "buildwright-legend-hud";
+        int offset = controls?.IsOpened() == true ? controls.OverlayHeight + 5 : 0;
+        double scale = GuiElement.scaled(1);
+        var next = (capi.Render.FrameWidth, capi.Render.FrameHeight, scale, offset, tracker.LegendMask, tracker.DisplayMode);
+        if (legendState == next) return;
+        legendState = next;
+        var kinds = LegendRows(matchingMode, tracker.DisplayMode, tracker.HasCarvings, tracker.LegendMask);
+        var labels = kinds.Select(kind => BuildwrightLang.Get("ui.legend." +
+            (kind == MarkKind.Wrong ? "wrong-" + matchingMode : kind.ToString()).ToLowerInvariant())).ToArray();
+        var font = BuildwrightUiStyle.DetailFont();
+        int w = 34 + (int)Math.Ceiling(labels.Max(label => font.GetTextExtents(label).XAdvance) / scale);
+        const int row = 20;
+        int h = 10 + row * kinds.Length;
+        LegendBounds = new((int)(capi.Render.FrameWidth / scale) - w, ScreenLogicalHeight() - offset - h, w, h);
+        Composers[key]?.Dispose();
+        Composers.Remove(key);
+        var root = ElementBounds.Fixed(EnumDialogArea.RightBottom, 0, -offset, w, h);
+        var composer = capi.Gui.CreateCompo(key, root).AddGameOverlay(ElementBounds.Fill, GuiStyle.DialogLightBgColor);
+        for (int i = 0; i < kinds.Length; i++)
+        {
+            var kind = kinds[i];
+            var rgb = DiffMark.Color(kind);
+            var symbol = kind switch
+            {
+                MarkKind.Missing => "+", MarkKind.Extra => "×",
+                MarkKind.Add or MarkKind.Remove or MarkKind.Replace => "■", _ => "□"
+            };
+            int y = 5 + i * row;
+            composer.AddStaticText(symbol, BuildwrightUiStyle.BodyFont().WithColor(
+                [rgb.R / 255d, rgb.G / 255d, rgb.B / 255d, 1]), EnumTextOrientation.Center,
+                ElementBounds.Fixed(3, y - 2, 22, row + 2));
+            composer.AddStaticText(labels[i], BuildwrightUiStyle.DetailFont(), ElementBounds.Fixed(26, y, w - 28, row));
+        }
+        Composers[key] = composer.Compose(false);
+    }
+
     private int MaximumScrollOffset()
     {
         var visibleRows = Math.Max(1, MaterialViewportHeight() / MaterialRowHeight);
@@ -220,6 +287,23 @@ internal sealed class BuildwrightHud : HudElement
         var top = composer.Bounds.renderY + GuiElement.scaled(MaterialsY());
         return x >= left && x <= left + GuiElement.scaled(width - 28)
             && y >= top && y <= top + GuiElement.scaled(MaterialViewportHeight());
+    }
+
+    // The legend is informational. Only the checklist composer should receive pointer input.
+    public override void OnMouseDown(MouseEvent args)
+    {
+        if (!args.Handled && Composers[ComposerKey]?.Bounds.PointInside(args.X, args.Y) == true)
+            base.OnMouseDown(args);
+    }
+
+    public override void OnMouseUp(MouseEvent args)
+    {
+        if (!args.Handled) Composers[ComposerKey]?.OnMouseUp(args);
+    }
+
+    public override void OnMouseMove(MouseEvent args)
+    {
+        if (!args.Handled) Composers[ComposerKey]?.OnMouseMove(args);
     }
 
     public override void OnMouseWheel(MouseWheelEventArgs args)

@@ -5,22 +5,20 @@ using Vintagestory.API.MathTools;
 
 namespace Buildwright.Client;
 
-internal readonly record struct ChiselVoxelHighlight(int BlockX, int BlockY, int BlockZ,
-    int VoxelX, int VoxelY, int VoxelZ, ChiselVoxelDiffKind Kind);
-
 internal sealed class BuildwrightChiselDiffRenderer : IRenderer
 {
     private readonly ICoreClientAPI capi;
     private readonly Matrixf model = new();
-    private ChiselVoxelHighlight[] current = Array.Empty<ChiselVoxelHighlight>();
-    private readonly HashSet<BlockKey> highlightedBlocks = new();
-    private readonly HashSet<BlockKey> gridBlocks = new();
-    private readonly Dictionary<GridPoint, ChiselVoxelDiffKind> gridVoxels = new();
-    private MeshRef? gridMesh;
-    private MeshRef? outlineMesh;
-    private MeshRef? hoverMesh;
-    private BlockPos? origin;
-    private GridPoint? hoveredVoxel;
+    private MeshRef? faceMesh, gridMesh, selectionMesh, suggestionMesh;
+    private ChiselSuggestion? suggestion;
+    private BlockPos? focus;
+    private ChiselGuide? guide;
+    private BlockFacing? side;
+    private ChiselBrush brush;
+    private ChiselStroke? stroke;
+    private VoxelPoint cursor;
+    private int rotation;
+    public BuildwrightControlHudSnapshot? Hint { get; private set; }
 
     public double RenderOrder => 0.92;
     public int RenderRange => 9999;
@@ -29,247 +27,282 @@ internal sealed class BuildwrightChiselDiffRenderer : IRenderer
     {
         this.capi = capi;
         capi.Event.RegisterRenderer(this, EnumRenderStage.AfterOIT, "buildwright-chisel-diff");
-        capi.Event.BlockChanged += OnBlockChanged;
     }
 
-    public void SetHighlights(IEnumerable<ChiselVoxelHighlight> highlights)
+    public void ClearFocus()
     {
-        var next = highlights.ToArray();
-        if (current.SequenceEqual(next)) return;
-        current = next;
-        RebuildMesh();
+        focus = null;
+        Hint = null;
+    }
+
+    public void Focus(BlockSelection selection, ChiselGuide next, ChiselBrush tool, VoxelPoint point)
+    {
+        bool sameBlock = focus?.Equals(selection.Position) == true;
+        var face = ChiselGuide.WorkFace(capi.World.Player.Entity.CameraPos, selection.Position, sameBlock ? side : null);
+        bool refreshSuggestion = !sameBlock || guide != next || side != face ||
+            brush.Paint != tool.Paint || (brush.Size == 0) != (tool.Size == 0);
+        bool sizeChanged = brush.Size != tool.Size;
+        bool changed = refreshSuggestion || sizeChanged;
+        if (changed)
+        {
+            focus = selection.Position.Copy();
+            guide = next;
+            side = face;
+            brush = tool;
+            faceMesh?.Dispose();
+            gridMesh?.Dispose();
+            var (faces, grid) = SurfaceMeshes(next, side, tool.Size);
+            faceMesh = faces == null ? null : capi.Render.UploadMesh(faces);
+            gridMesh = grid == null ? null : capi.Render.UploadMesh(grid);
+        }
+        if (refreshSuggestion)
+        {
+            suggestionMesh?.Dispose();
+            suggestionMesh = null;
+            suggestion = tool.Size > 0 ? next.Recommend(face, tool.Paint) : null;
+            if (suggestion is { } step)
+            {
+                var edges = new Dictionary<Edge, ChiselVoxelDiffKind>();
+                var p = step.Stroke.Start;
+                AddBoxEdges(edges, p.X, p.Y, p.Z, step.Size, step.Stroke.Kind);
+                var marker = BuildMesh(edges, 240);
+                Array.Fill(marker.Rgba, (byte)255);
+                suggestionMesh = capi.Render.UploadMesh(marker);
+            }
+        }
+        // Use the real hit face for the actual stroke, even while the suggested work plane is locked.
+        var hit = next.Stroke(point, selection.Face, tool);
+        int turn = side!.Axis == EnumAxis.Y ? (int)Math.Round(capi.Input.MouseYaw / (Math.PI / 2)) & 3 : 0;
+        if (!changed && hit == stroke && cursor == point && rotation == turn) return;
+        if (sizeChanged || (stroke is { Mixed: true }) != (hit is { Mixed: true }))
+        {
+            selectionMesh?.Dispose();
+            selectionMesh = tool.Size > 0 ? capi.Render.UploadMesh(SelectionMesh(tool.Size, hit is { Mixed: true })) : null;
+        }
+        cursor = point;
+        rotation = turn;
+        stroke = hit;
+        Hint = Describe(next, hit);
+    }
+
+    // Inset bands stay visible inside both the native black outline and a coincident white suggestion.
+    // Geometry keeps the border legible even on GPUs that clamp OpenGL line width to one pixel.
+    internal static MeshData SelectionMesh(int size, bool mixed)
+    {
+        var color = DiffMark.Color(mixed ? MarkKind.Mixed : MarkKind.Selected);
+        var xyz = new List<float>();
+        var rgba = new List<byte>();
+        var indices = new List<int>();
+        float band = Math.Min(.105f, .18f / size);
+        foreach (var face in BlockFacing.ALLFACES)
+        {
+            var n = face.Normali;
+            bool reverse = n.X - n.Y + n.Z < 0;
+            int Ring(float inset, bool dark, byte alpha)
+            {
+                int first = xyz.Count / 3;
+                for (int i = 0; i < 4; i++)
+                {
+                    float u = i is 1 or 2 ? 1 - inset : inset;
+                    float v = i >= 2 ? 1 - inset : inset;
+                    xyz.Add((size * (n.X == 0 ? u : Math.Max(0, n.X))) / 16f);
+                    xyz.Add((size * (n.Y == 0 ? (n.X == 0 ? v : u) : Math.Max(0, n.Y))) / 16f);
+                    xyz.Add((size * (n.Z == 0 ? v : Math.Max(0, n.Z))) / 16f);
+                    rgba.Add(dark ? (byte)10 : color.R);
+                    rgba.Add(dark ? (byte)20 : color.G);
+                    rgba.Add(dark ? (byte)12 : color.B);
+                    rgba.Add(alpha);
+                }
+                return first;
+            }
+            void Quad(int a, int b, int c, int d)
+            {
+                if (reverse) (b, d) = (d, b);
+                indices.AddRange([a, b, c, a, c, d]);
+            }
+            void Border(float outer, float inner, bool dark)
+            {
+                int a = Ring(outer, dark, 255), b = Ring(inner, dark, 255);
+                for (int i = 0; i < 4; i++)
+                {
+                    int j = (i + 1) % 4;
+                    Quad(a + i, a + j, b + j, b + i);
+                }
+            }
+            Border(band * .55f, band * 1.55f, false);
+            Border(band * 1.55f, band * 2, true);
+            int center = Ring(band * 2, false, 42);
+            Quad(center, center + 1, center + 2, center + 3);
+        }
+        int count = xyz.Count / 3;
+        return new MeshData(false)
+        {
+            xyz = xyz.ToArray(), Rgba = rgba.ToArray(), Flags = Enumerable.Repeat(2 << 8, count).ToArray(),
+            Indices = indices.ToArray(), VerticesCount = count, VerticesMax = count,
+            IndicesCount = indices.Count, IndicesMax = indices.Count, mode = EnumDrawMode.Triangles
+        };
+    }
+
+    private BuildwrightControlHudSnapshot Describe(ChiselGuide data, ChiselStroke? hit)
+    {
+        BuildwrightControlHudSegment Segment(ChiselVoxelDiffKind kind, string key, int count)
+        {
+            var color = Color(kind);
+            return new(BuildwrightLang.Get("ui.chisel." + key, count), [color.R / 255d, color.G / 255d, color.B / 255d, 1]);
+        }
+        var lines = new List<BuildwrightControlHudLine>();
+        if (brush.Size > 0)
+        {
+            var rgb = DiffMark.Color(hit is { Mixed: true } ? MarkKind.Mixed : MarkKind.Selected);
+            lines.Add(new(true, [new(BuildwrightLang.Get("ui.chisel.selected", brush.Size),
+                [rgb.R / 255d, rgb.G / 255d, rgb.B / 255d, 1])]));
+        }
+        if (data.Extra + data.Missing + data.Material == 0)
+            lines.Add(BuildwrightControlHudLine.Title(BuildwrightLang.Get("ui.chisel.matched")));
+        else
+        {
+            var parts = new List<BuildwrightControlHudSegment>();
+            if (data.Extra > 0) parts.Add(Segment(ChiselVoxelDiffKind.Extra, "remove", data.Extra));
+            if (data.Missing > 0) parts.Add(Segment(ChiselVoxelDiffKind.Missing, "add", data.Missing));
+            if (data.Material > 0) parts.Add(Segment(ChiselVoxelDiffKind.Material, "replace", data.Material));
+            lines.Add(BuildwrightControlHudLine.Normal(parts.ToArray()));
+            if (suggestion is { } step)
+            {
+                string action = step.Stroke.Kind switch
+                {
+                    ChiselVoxelDiffKind.Extra => "cut", ChiselVoxelDiffKind.Missing => "fill", _ => "paint"
+                };
+                lines.Add(BuildwrightControlHudLine.Title(BuildwrightLang.Get("ui.chisel." + action, step.Size, step.Count)));
+            }
+            else if (brush.Size > 0)
+            {
+                string key = !data.Surface(side!).Any() ? "turn" :
+                    brush.Paint ? "reshape" : data.Surface(side!).Any(s => s.Kind == ChiselVoxelDiffKind.Material)
+                        ? "refill" : "support";
+                lines.Add(BuildwrightControlHudLine.Title(BuildwrightLang.Get("ui.chisel." + key)));
+            }
+            if (hit is { Mixed: true })
+                lines.Add(BuildwrightControlHudLine.Normal(new BuildwrightControlHudSegment(
+                    BuildwrightLang.Get("ui.chisel.smaller"), [1, .91, .29, 1])));
+            else if ((suggestion?.Stroke ?? hit)?.Material is int id && (uint)id < capi.World.Blocks.Count && capi.World.GetBlock(id) is { Id: > 0 } block)
+                lines.Add(BuildwrightControlHudLine.Title(new ItemStack(block).GetName()));
+        }
+        var map = faceMesh == null ? null : new ChiselFaceMap(data, side!, rotation, suggestion,
+            cursor, brush.Size, hit is { Mixed: true });
+        return new(lines, map);
+    }
+
+    internal static (MeshData? Faces, MeshData? Grid) SurfaceMeshes(ChiselGuide data, BlockFacing face, int size)
+    {
+        var edges = new Dictionary<Edge, ChiselVoxelDiffKind>();
+        var vertices = new List<float>();
+        var colors = new List<byte>();
+        var indices = new List<int>();
+        int stride = Math.Max(1, size);
+        foreach (var (point, kind) in data.Surface(face))
+        {
+            var a = face == BlockFacing.EAST || face == BlockFacing.UP || face == BlockFacing.SOUTH
+                ? point.Step(face, 1) : point;
+            var u = face.Axis == EnumAxis.X ? BlockFacing.UP : BlockFacing.EAST;
+            var v = face.Axis == EnumAxis.Z ? BlockFacing.UP : BlockFacing.SOUTH;
+            var b = a.Step(u, 1);
+            var d = a.Step(v, 1);
+            var c = b.Step(v, 1);
+            var color = Color(kind);
+            int start = vertices.Count / 3;
+            void Corner(VoxelPoint p)
+            {
+                vertices.Add(p.X / 16f); vertices.Add(p.Y / 16f); vertices.Add(p.Z / 16f);
+                colors.Add(color.R); colors.Add(color.G); colors.Add(color.B); colors.Add(76);
+            }
+            Corner(a); Corner(b); Corner(c); Corner(d);
+            indices.AddRange([start, start + 1, start + 2, start, start + 2, start + 3]);
+            // A shared edge within a larger brush is omitted unless it separates two actions.
+            void Border(VoxelPoint p, VoxelPoint q, BlockFacing perpendicular)
+            {
+                var edge = new Edge(p, q);
+                int coordinate = perpendicular.Axis == EnumAxis.X ? p.X : perpendicular.Axis == EnumAxis.Y ? p.Y : p.Z;
+                if (coordinate % stride != 0 && edges.TryGetValue(edge, out var other) && other == kind)
+                    edges.Remove(edge);
+                else AddEdge(edges, p, q, kind);
+            }
+            Border(a, b, v); Border(b, c, u); Border(c, d, v); Border(d, a, u);
+        }
+        if (indices.Count == 0) return (null, null);
+        int count = vertices.Count / 3;
+        var faces = new MeshData(false)
+        {
+            xyz = vertices.ToArray(), Rgba = colors.ToArray(), Flags = new int[count],
+            Indices = indices.ToArray(), VerticesCount = count, VerticesMax = count,
+            IndicesCount = indices.Count, IndicesMax = indices.Count, mode = EnumDrawMode.Triangles
+        };
+        return (faces, BuildMesh(edges, 150));
     }
 
     public void OnRenderFrame(float deltaTime, EnumRenderStage stage)
     {
-        if (stage != EnumRenderStage.AfterOIT || origin == null || outlineMesh == null) return;
-        var entity = capi.World.Player?.Entity;
-        if (entity == null) return;
-        UpdateHoverMesh();
-
+        var pos = focus;
+        if (stage != EnumRenderStage.AfterOIT || pos == null || capi.World.Player?.Entity is not { } entity
+            || entity.Pos.Dimension != pos.dimension || (faceMesh == null && selectionMesh == null)) return;
         var render = capi.Render;
         var camera = entity.CameraPos;
         model.Identity().Set(render.CameraMatrixOrigin)
-            .Translate(origin.X - camera.X, origin.Y - camera.Y, origin.Z - camera.Z);
+            .Translate(pos.X - camera.X, pos.Y - camera.Y, pos.Z - camera.Z);
         var shader = render.GetEngineShader(EnumShaderProgram.Wireframe);
         shader.Use();
-        render.GLEnableDepthTest();
-        render.GLDepthMask(false);
-        render.GlToggleBlend(true);
-        shader.Uniform("origin", 0f, 0f, 0f);
-        shader.Uniform("colorIn", ColorUtil.WhiteArgbVec);
-        shader.UniformMatrix("projectionMatrix", render.CurrentProjectionMatrix);
-        shader.UniformMatrix("modelViewMatrix", model.Values);
         try
         {
-            render.LineWidth = 1.4f;
-            render.RenderMesh(outlineMesh);
-            if (gridMesh != null)
+            render.GLEnableDepthTest();
+            render.GLDepthMask(false);
+            render.GlToggleBlend(true);
+            render.GlDisableCullFace();
+            shader.Uniform("origin", 0f, 0f, 0f);
+            shader.Uniform("colorIn", ColorUtil.WhiteArgbVec);
+            shader.Uniform("extraGlow", 0.35f);
+            shader.UniformMatrix("projectionMatrix", render.CurrentProjectionMatrix);
+            shader.UniformMatrix("modelViewMatrix", model.Values);
+            render.LineWidth = 1f;
+            if (faceMesh != null) render.RenderMesh(faceMesh);
+            if (gridMesh != null) render.RenderMesh(gridMesh);
+            if (suggestionMesh != null)
             {
-                render.LineWidth = 1f;
-                render.RenderMesh(gridMesh);
+                render.LineWidth = 3.5f;
+                render.RenderMesh(suggestionMesh);
             }
-            if (hoverMesh != null)
+            if (selectionMesh != null)
             {
-                render.LineWidth = 2.6f;
-                render.RenderMesh(hoverMesh);
+                render.GlEnableCullFace();
+                shader.UniformMatrix("modelViewMatrix", model.Translate(cursor.X / 16f, cursor.Y / 16f, cursor.Z / 16f).Values);
+                shader.Uniform("extraGlow", .65f);
+                render.RenderMesh(selectionMesh);
             }
         }
         finally
         {
+            shader.Uniform("extraGlow", 0f);
             shader.Stop();
             render.LineWidth = 1.6f;
+            render.GlEnableCullFace();
             render.GLDepthMask(true);
         }
     }
 
-    private void RebuildMesh()
+    public void Dispose()
     {
+        capi.Event.UnregisterRenderer(this, EnumRenderStage.AfterOIT);
+        faceMesh?.Dispose();
         gridMesh?.Dispose();
-        outlineMesh?.Dispose();
-        hoverMesh?.Dispose();
-        gridMesh = null;
-        outlineMesh = null;
-        hoverMesh = null;
-        hoveredVoxel = null;
-        origin = null;
-        if (current.Length == 0)
-        {
-            highlightedBlocks.Clear();
-            gridBlocks.Clear();
-            gridVoxels.Clear();
-            return;
-        }
-
-        var originX = current.Min(item => item.BlockX);
-        var originY = current.Min(item => item.BlockY);
-        var originZ = current.Min(item => item.BlockZ);
-        origin = new BlockPos(originX, originY, originZ);
-        var blocks = new Dictionary<BlockKey, ChiselVoxelDiffKind>();
-        foreach (var voxel in current)
-        {
-            var block = new BlockKey(voxel.BlockX, voxel.BlockY, voxel.BlockZ);
-            if (!blocks.TryGetValue(block, out var existing) || Priority(voxel.Kind) > Priority(existing))
-                blocks[block] = voxel.Kind;
-        }
-        highlightedBlocks.Clear();
-        highlightedBlocks.UnionWith(blocks.Keys);
-
-        var outlineEdges = new Dictionary<Edge, ChiselVoxelDiffKind>();
-        foreach (var pair in blocks)
-        {
-            var x = (pair.Key.X - originX) * 16;
-            var y = (pair.Key.Y - originY) * 16;
-            var z = (pair.Key.Z - originZ) * 16;
-            AddBoxEdges(outlineEdges, x, y, z, 16, pair.Value);
-        }
-        if (outlineEdges.Count > 0) outlineMesh = capi.Render.UploadMesh(BuildMesh(outlineEdges, 190));
-        gridBlocks.RemoveWhere(block => !blocks.ContainsKey(block));
-        RebuildGridMesh();
-    }
-
-    private void OnBlockChanged(BlockPos position, Block oldBlock)
-    {
-        if (origin == null) return;
-        var block = capi.World.BlockAccessor.GetBlock(position, BlockLayersAccess.Solid);
-        var changed = new BlockKey(position.X, position.Y, position.Z);
-        if (!highlightedBlocks.Contains(changed)) return;
-
-        // The per-voxel grid only applies while a block occupies this cell.
-        // Removing a chiseled block must also remove its cached grid mesh.
-        if (block == null || block.Id == 0)
-        {
-            if (!gridBlocks.Remove(changed)) return;
-            RebuildGridMesh();
-            return;
-        }
-
-        if (oldBlock != null && oldBlock.Id == block.Id || !gridBlocks.Add(changed)) return;
-        RebuildGridMesh();
-    }
-
-    private void RebuildGridMesh()
-    {
-        gridMesh?.Dispose();
-        gridMesh = null;
-        gridVoxels.Clear();
-        if (origin == null || gridBlocks.Count == 0) return;
-
-        foreach (var voxel in current)
-        {
-            if (!gridBlocks.Contains(new BlockKey(voxel.BlockX, voxel.BlockY, voxel.BlockZ))) continue;
-            var point = new GridPoint((voxel.BlockX - origin.X) * 16 + voxel.VoxelX,
-                (voxel.BlockY - origin.Y) * 16 + voxel.VoxelY,
-                (voxel.BlockZ - origin.Z) * 16 + voxel.VoxelZ);
-            if (!gridVoxels.TryGetValue(point, out var existing) || Priority(voxel.Kind) > Priority(existing))
-                gridVoxels[point] = voxel.Kind;
-        }
-
-        var edges = new Dictionary<Edge, ChiselVoxelDiffKind>();
-        foreach (var pair in gridVoxels) AddExposedFaceEdges(edges, gridVoxels, pair.Key, pair.Value);
-        if (edges.Count > 0) gridMesh = capi.Render.UploadMesh(BuildMesh(edges));
-        UpdateHoverMesh();
-    }
-
-    private void UpdateHoverMesh()
-    {
-        if (origin == null)
-        {
-            SetHoveredVoxel(null);
-            return;
-        }
-
-        var selection = capi.World.Player?.CurrentBlockSelection;
-        if (selection?.Position == null)
-        {
-            SetHoveredVoxel(null);
-            return;
-        }
-
-        var block = new BlockKey(selection.Position.X, selection.Position.Y, selection.Position.Z);
-        if (!gridBlocks.Contains(block))
-        {
-            SetHoveredVoxel(null);
-            return;
-        }
-
-        var hit = selection.HitPosition;
-        var voxel = new GridPoint((selection.Position.X - origin.X) * 16 + Math.Clamp((int)Math.Floor(hit.X * 16), 0, 15),
-            (selection.Position.Y - origin.Y) * 16 + Math.Clamp((int)Math.Floor(hit.Y * 16), 0, 15),
-            (selection.Position.Z - origin.Z) * 16 + Math.Clamp((int)Math.Floor(hit.Z * 16), 0, 15));
-        SetHoveredVoxel(gridVoxels.ContainsKey(voxel) ? voxel : null);
-    }
-
-    private void SetHoveredVoxel(GridPoint? voxel)
-    {
-        if (hoveredVoxel == voxel) return;
-        hoveredVoxel = voxel;
-        hoverMesh?.Dispose();
-        hoverMesh = null;
-        if (!voxel.HasValue || !gridVoxels.TryGetValue(voxel.Value, out var kind)) return;
-
-        var edges = new Dictionary<Edge, ChiselVoxelDiffKind>();
-        AddBoxEdges(edges, voxel.Value.X, voxel.Value.Y, voxel.Value.Z, 1, kind);
-        hoverMesh = capi.Render.UploadMesh(BuildMesh(edges, 255));
-    }
-
-    private static void AddExposedFaceEdges(IDictionary<Edge, ChiselVoxelDiffKind> edges,
-        IReadOnlyDictionary<GridPoint, ChiselVoxelDiffKind> voxels, GridPoint voxel, ChiselVoxelDiffKind kind)
-    {
-        var x = voxel.X;
-        var y = voxel.Y;
-        var z = voxel.Z;
-        if (!HasSameKind(voxels, x - 1, y, z, kind))
-            AddFaceEdges(edges, new GridPoint(x, y, z), new GridPoint(x, y + 1, z + 1), kind, EnumAxis.X);
-        if (!HasSameKind(voxels, x + 1, y, z, kind))
-            AddFaceEdges(edges, new GridPoint(x + 1, y, z), new GridPoint(x + 1, y + 1, z + 1), kind, EnumAxis.X);
-        if (!HasSameKind(voxels, x, y - 1, z, kind))
-            AddFaceEdges(edges, new GridPoint(x, y, z), new GridPoint(x + 1, y, z + 1), kind, EnumAxis.Y);
-        if (!HasSameKind(voxels, x, y + 1, z, kind))
-            AddFaceEdges(edges, new GridPoint(x, y + 1, z), new GridPoint(x + 1, y + 1, z + 1), kind, EnumAxis.Y);
-        if (!HasSameKind(voxels, x, y, z - 1, kind))
-            AddFaceEdges(edges, new GridPoint(x, y, z), new GridPoint(x + 1, y + 1, z), kind, EnumAxis.Z);
-        if (!HasSameKind(voxels, x, y, z + 1, kind))
-            AddFaceEdges(edges, new GridPoint(x, y, z + 1), new GridPoint(x + 1, y + 1, z + 1), kind, EnumAxis.Z);
-    }
-
-    private static bool HasSameKind(IReadOnlyDictionary<GridPoint, ChiselVoxelDiffKind> voxels,
-        int x, int y, int z, ChiselVoxelDiffKind kind) =>
-        voxels.TryGetValue(new GridPoint(x, y, z), out var neighbor) && neighbor == kind;
-
-    private static void AddFaceEdges(IDictionary<Edge, ChiselVoxelDiffKind> edges, GridPoint min,
-        GridPoint max, ChiselVoxelDiffKind kind, EnumAxis normalAxis)
-    {
-        if (normalAxis == EnumAxis.X)
-        {
-            AddEdge(edges, new GridPoint(min.X, min.Y, min.Z), new GridPoint(min.X, max.Y, min.Z), kind);
-            AddEdge(edges, new GridPoint(min.X, max.Y, min.Z), new GridPoint(min.X, max.Y, max.Z), kind);
-            AddEdge(edges, new GridPoint(min.X, max.Y, max.Z), new GridPoint(min.X, min.Y, max.Z), kind);
-            AddEdge(edges, new GridPoint(min.X, min.Y, max.Z), new GridPoint(min.X, min.Y, min.Z), kind);
-        }
-        else if (normalAxis == EnumAxis.Y)
-        {
-            AddEdge(edges, new GridPoint(min.X, min.Y, min.Z), new GridPoint(max.X, min.Y, min.Z), kind);
-            AddEdge(edges, new GridPoint(max.X, min.Y, min.Z), new GridPoint(max.X, min.Y, max.Z), kind);
-            AddEdge(edges, new GridPoint(max.X, min.Y, max.Z), new GridPoint(min.X, min.Y, max.Z), kind);
-            AddEdge(edges, new GridPoint(min.X, min.Y, max.Z), new GridPoint(min.X, min.Y, min.Z), kind);
-        }
-        else
-        {
-            AddEdge(edges, new GridPoint(min.X, min.Y, min.Z), new GridPoint(max.X, min.Y, min.Z), kind);
-            AddEdge(edges, new GridPoint(max.X, min.Y, min.Z), new GridPoint(max.X, max.Y, min.Z), kind);
-            AddEdge(edges, new GridPoint(max.X, max.Y, min.Z), new GridPoint(min.X, max.Y, min.Z), kind);
-            AddEdge(edges, new GridPoint(min.X, max.Y, min.Z), new GridPoint(min.X, min.Y, min.Z), kind);
-        }
+        selectionMesh?.Dispose();
+        suggestionMesh?.Dispose();
     }
 
     private static void AddBoxEdges(IDictionary<Edge, ChiselVoxelDiffKind> edges, int x, int y, int z,
         int size, ChiselVoxelDiffKind kind)
     {
-        var p000 = new GridPoint(x, y, z); var p100 = new GridPoint(x + size, y, z);
-        var p010 = new GridPoint(x, y + size, z); var p110 = new GridPoint(x + size, y + size, z);
-        var p001 = new GridPoint(x, y, z + size); var p101 = new GridPoint(x + size, y, z + size);
-        var p011 = new GridPoint(x, y + size, z + size); var p111 = new GridPoint(x + size, y + size, z + size);
+        var p000 = new VoxelPoint(x, y, z); var p100 = new VoxelPoint(x + size, y, z);
+        var p010 = new VoxelPoint(x, y + size, z); var p110 = new VoxelPoint(x + size, y + size, z);
+        var p001 = new VoxelPoint(x, y, z + size); var p101 = new VoxelPoint(x + size, y, z + size);
+        var p011 = new VoxelPoint(x, y + size, z + size); var p111 = new VoxelPoint(x + size, y + size, z + size);
         AddEdge(edges, p000, p100, kind); AddEdge(edges, p100, p101, kind);
         AddEdge(edges, p101, p001, kind); AddEdge(edges, p001, p000, kind);
         AddEdge(edges, p010, p110, kind); AddEdge(edges, p110, p111, kind);
@@ -278,7 +311,7 @@ internal sealed class BuildwrightChiselDiffRenderer : IRenderer
         AddEdge(edges, p101, p111, kind); AddEdge(edges, p001, p011, kind);
     }
 
-    private static void AddEdge(IDictionary<Edge, ChiselVoxelDiffKind> edges, GridPoint start, GridPoint end,
+    private static void AddEdge(IDictionary<Edge, ChiselVoxelDiffKind> edges, VoxelPoint start, VoxelPoint end,
         ChiselVoxelDiffKind kind)
     {
         var edge = new Edge(start, end);
@@ -302,7 +335,7 @@ internal sealed class BuildwrightChiselDiffRenderer : IRenderer
             {
                 var rgbaIndex = (vertex + offset) * 4;
                 rgba[rgbaIndex] = color.R; rgba[rgbaIndex + 1] = color.G;
-                rgba[rgbaIndex + 2] = color.B; rgba[rgbaIndex + 3] = alphaOverride ?? Alpha(pair.Value);
+                rgba[rgbaIndex + 2] = color.B; rgba[rgbaIndex + 3] = alphaOverride ?? 116;
                 indices[vertex + offset] = vertex + offset;
                 flags[vertex + offset] = 1 << 8;
             }
@@ -322,7 +355,7 @@ internal sealed class BuildwrightChiselDiffRenderer : IRenderer
         };
     }
 
-    private static void AddPoint(float[] xyz, int vertex, GridPoint point)
+    private static void AddPoint(float[] xyz, int vertex, VoxelPoint point)
     {
         var index = vertex * 3;
         xyz[index] = point.X / 16f;
@@ -337,58 +370,24 @@ internal sealed class BuildwrightChiselDiffRenderer : IRenderer
         _ => 1
     };
 
-    private static (byte R, byte G, byte B) Color(ChiselVoxelDiffKind kind) => kind switch
+    internal static (byte R, byte G, byte B) Color(ChiselVoxelDiffKind kind) => kind switch
     {
-        ChiselVoxelDiffKind.Extra => (255, 145, 30),
-        ChiselVoxelDiffKind.Material => (245, 48, 55),
-        _ => (55, 150, 255)
+        ChiselVoxelDiffKind.Extra => DiffMark.Color(MarkKind.Remove),
+        ChiselVoxelDiffKind.Material => DiffMark.Color(MarkKind.Replace),
+        _ => DiffMark.Color(MarkKind.Add)
     };
-
-    private static byte Alpha(ChiselVoxelDiffKind kind) => kind switch
-    {
-        ChiselVoxelDiffKind.Missing => 105,
-        _ => 85
-    };
-
-    public void Dispose()
-    {
-        capi.Event.UnregisterRenderer(this, EnumRenderStage.AfterOIT);
-        capi.Event.BlockChanged -= OnBlockChanged;
-        gridMesh?.Dispose();
-        outlineMesh?.Dispose();
-        hoverMesh?.Dispose();
-        gridMesh = null;
-        outlineMesh = null;
-        hoverMesh = null;
-        origin = null;
-        current = Array.Empty<ChiselVoxelHighlight>();
-        highlightedBlocks.Clear();
-        gridBlocks.Clear();
-        gridVoxels.Clear();
-    }
-
-    private readonly record struct GridPoint(int X, int Y, int Z) : IComparable<GridPoint>
-    {
-        public int CompareTo(GridPoint other)
-        {
-            var x = X.CompareTo(other.X);
-            if (x != 0) return x;
-            var y = Y.CompareTo(other.Y);
-            return y != 0 ? y : Z.CompareTo(other.Z);
-        }
-    }
 
     private readonly record struct Edge
     {
-        public GridPoint Start { get; }
-        public GridPoint End { get; }
+        public VoxelPoint Start { get; }
+        public VoxelPoint End { get; }
 
-        public Edge(GridPoint first, GridPoint second)
+        public Edge(VoxelPoint first, VoxelPoint second)
         {
-            if (first.CompareTo(second) <= 0) { Start = first; End = second; }
+            if (first.X <= second.X && first.Y <= second.Y && first.Z <= second.Z) { Start = first; End = second; }
             else { Start = second; End = first; }
         }
     }
 
-    private readonly record struct BlockKey(int X, int Y, int Z);
+
 }

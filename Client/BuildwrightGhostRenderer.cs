@@ -27,6 +27,7 @@ internal sealed class BuildwrightGhostRenderer : IRenderer
     public bool IsFloating => floating;
     public int RenderRange { get; }
     public int VisibleLayers => visibleLayers;
+    internal System.Func<int, bool>? PrepareChiselGuide { get; set; }
     public double RenderOrder => 0.5;
 
     public BuildwrightGhostRenderer(ICoreClientAPI capi, BuildwrightGhostMesh mesh, BlockPos origin,
@@ -93,6 +94,7 @@ internal sealed class BuildwrightGhostRenderer : IRenderer
         if (stage != EnumRenderStage.Opaque) return;
         if (floating) UpdateFloatingPlacement();
         terrainProjection?.Update(Origin, anchorOffset, RotationQuarterTurns, Mirror, visibleLayers);
+        if (!floating && PrepareChiselGuide?.Invoke(visibleLayers) == true) return;
         if ((!mesh.HasMesh && supportBeamGuides?.HasMesh != true) || visibleLayers <= 0) return;
         var player = capi.World.Player;
         if (player?.Entity == null) return;

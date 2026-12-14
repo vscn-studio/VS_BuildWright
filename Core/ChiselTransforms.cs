@@ -48,13 +48,24 @@ public static class ChiselTransforms
 
 public static class ChiselVoxelComparer
 {
-    private const int EmptyVoxel = int.MinValue;
+    internal const int EmptyVoxel = int.MinValue;
     private const int VoxelSize = 16;
     private const int VoxelCount = VoxelSize * VoxelSize * VoxelSize;
 
     public static bool HasSameVoxelMaterials(ChiselVoxelData expected, ChiselVoxelData actual)
     {
-        return GetDifferences(CreateSnapshot(expected), actual).Count == 0;
+        return HasSameVoxelMaterials(CreateSnapshot(expected), actual);
+    }
+
+    internal static bool HasSameVoxelMaterials(Snapshot expected, ChiselVoxelData actual)
+    {
+        var buffer = ArrayPool<int>.Shared.Rent(VoxelCount);
+        try
+        {
+            return expected.IsValid && TryExpand(actual, buffer)
+                && expected.Voxels.AsSpan().SequenceEqual(buffer.AsSpan(0, VoxelCount));
+        }
+        finally { ArrayPool<int>.Shared.Return(buffer); }
     }
 
     public static IReadOnlyList<ChiselVoxelDifference> GetDifferences(ChiselVoxelData expected, ChiselVoxelData actual)
@@ -136,6 +147,11 @@ public static class ChiselVoxelComparer
     {
         internal int[] Voxels { get; }
         internal bool IsValid { get; }
+        internal int? MaterialAt(int x, int y, int z)
+        {
+            int id = Voxels[(x * VoxelSize + y) * VoxelSize + z];
+            return id == EmptyVoxel ? null : id;
+        }
 
         internal Snapshot(int[] voxels, bool isValid)
         {

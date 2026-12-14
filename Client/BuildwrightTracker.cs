@@ -10,7 +10,6 @@ namespace Buildwright.Client;
 
 internal sealed class BuildwrightTracker : IDisposable
 {
-    private const int DiffHighlightSlot = 8616;
     private const uint Mask = 0x3ff;
     private readonly ICoreClientAPI capi;
     private readonly BlockSchematic schematic;
@@ -28,7 +27,16 @@ internal sealed class BuildwrightTracker : IDisposable
     private readonly Dictionary<(int X, int Y, int Z), ChiselComparison> chiselComparisons = new();
     private readonly BuildwrightChiselDiffRenderer chiselDiffRenderer;
     private readonly BuildwrightDiffOutlineRenderer diffOutlineRenderer;
-    private readonly List<ChiselVoxelHighlight> chiselHighlights = new();
+    private readonly HashSet<(int X, int Y, int Z)> unavailableCarvings = [];
+    private ChiselGuide? guide;
+    private ChiselVoxelData? lastSource;
+    private (int X, int Y, int Z)? lastTarget;
+    internal BuildwrightControlHudSnapshot? GuideHint => chiselDiffRenderer.Hint;
+    internal bool HasCarvings => expectedChisel.Count > 0;
+    internal int LegendMask { get; private set; }
+    internal GhostDisplayMode DisplayMode { get; set; }
+    internal System.Func<int, int, int, bool>? Clip { get; set; }
+    private int visibleLayers = int.MaxValue;
     private readonly Dictionary<(int X, int Y, int Z), (Block Block, IReadOnlyList<BuildwrightCompatPayload> Payloads)> expectedCompat = new();
     private readonly Int3 dimensions;
     private readonly DiffEngine engine = new();
@@ -81,18 +89,22 @@ internal sealed class BuildwrightTracker : IDisposable
         dimensions = new Int3(schematic.SizeX, schematic.SizeY, schematic.SizeZ);
         BuildExpected();
         requiredMaterials = MaterialCounter.CountRequired(expected.Concat(expectedFluids).Select(item => item.ExpectedCode), mode);
-        if (chiselData != null)
+        foreach (var data in Carvings(chiselData ?? []))
         {
-            foreach (var data in chiselData)
+            var world = BlueprintTransforms.CellToWorld(data.Position, anchorOffset,
+                new Int3(origin.X, origin.Y, origin.Z), rotation, mirror);
+            var resolved = BlockEntityCapture.ResolveChiselBlockIds(capi, schematic, data);
+            var transformed = ChiselTransforms.Transform(resolved, rotation, mirror);
+            var key = (world.X, world.Y, world.Z);
+            expectedChisel[key] = transformed;
+            if (transformed.BlockIds.Any(id => id <= 0 || id >= capi.World.Blocks.Count) ||
+                data.BlockIds.Any(id => schematic.BlockCodes.TryGetValue(id, out var code) &&
+                    capi.World.GetBlock(code) is not { Id: > 0 }))
             {
-                var world = BlueprintTransforms.CellToWorld(data.Position, anchorOffset,
-                    new Int3(origin.X, origin.Y, origin.Z), rotation, mirror);
-                var resolved = BlockEntityCapture.ResolveChiselBlockIds(capi, schematic, data);
-                var transformed = ChiselTransforms.Transform(resolved, rotation, mirror);
-                var key = (world.X, world.Y, world.Z);
-                expectedChisel[key] = transformed;
-                expectedChiselSnapshots[key] = ChiselVoxelComparer.CreateSnapshot(transformed);
+                unavailableCarvings.Add(key);
+                continue;
             }
+            if (mode == MatchingMode.Strict) expectedChiselSnapshots[key] = ChiselVoxelComparer.CreateSnapshot(transformed);
         }
         if (blockEntities != null)
         {
@@ -124,16 +136,26 @@ internal sealed class BuildwrightTracker : IDisposable
         _ => 4096
     };
 
+    private IEnumerable<Int3> ScanPositions()
+    {
+        // Small footprints can also check intended air. Keep very large sparse schematics bounded.
+        if ((long)dimensions.X * dimensions.Y * dimensions.Z <= 32768)
+        {
+            var anchor = new Int3(origin.X, origin.Y, origin.Z);
+            for (int x = 0; x < dimensions.X; x++)
+            for (int y = 0; y < dimensions.Y; y++)
+            for (int z = 0; z < dimensions.Z; z++)
+                yield return BlueprintTransforms.CellToWorld(new Int3(x, y, z), anchorOffset, anchor, rotation, mirror);
+            yield break;
+        }
+        foreach (var p in expected.Concat(expectedFluids).Select(item => item.Position).DistinctBy(p => (p.X, p.Y, p.Z)))
+            yield return p;
+    }
+
     public bool Scan(int budget = 2048)
     {
         if (disposed) return true;
-        // Scan only cells that actually exist in the blueprint. Walking the
-        // full bounding volume makes sparse large blueprints take seconds to
-        // report a broken block.
-        scanEnumerator ??= expected.Select(item => item.Position)
-            .Concat(expectedFluids.Select(item => item.Position))
-            .DistinctBy(position => (position.X, position.Y, position.Z))
-            .GetEnumerator();
+        scanEnumerator ??= ScanPositions().GetEnumerator();
         pendingActual ??= new Dictionary<(int X, int Y, int Z), string?>();
         var processed = 0;
         while (processed++ < Math.Max(256, budget) && scanEnumerator.MoveNext())
@@ -213,9 +235,88 @@ internal sealed class BuildwrightTracker : IDisposable
         }
     }
 
+    private IEnumerable<ChiselVoxelData> Carvings(IEnumerable<ChiselVoxelData> saved)
+    {
+        var seen = new HashSet<uint>();
+        foreach (var data in saved)
+        {
+            seen.Add(RegionCapture.Pack(data.Position.X, data.Position.Y, data.Position.Z));
+            yield return data;
+        }
+        foreach (var (packed, payload) in schematic.BlockEntities)
+        {
+            if (seen.Contains(packed)) continue;
+            ChiselVoxelData? data;
+            try { data = BlueprintItemModelExport.ReadChisel(payload, RegionCapture.Unpack(packed)); }
+            catch (InvalidDataException) { continue; }
+            if (data != null) yield return data;
+        }
+    }
+
+    internal bool PrepareChiselGuide(int layers)
+    {
+        if (visibleLayers != layers)
+        {
+            visibleLayers = layers;
+            if (HasScanResult) RefreshHighlights();
+        }
+        bool focused = TryFocus();
+        diffOutlineRenderer.Hidden = focused;
+        if (!focused) chiselDiffRenderer.ClearFocus();
+        return focused;
+    }
+
+    private bool TryFocus()
+    {
+        if (disposed || !HasCarvings || capi.World.Player is not { } player ||
+            player.CurrentBlockSelection is not { Position: { } pos, Face: not null, HitPosition: not null } selection ||
+            pos.dimension != origin.dimension) return false;
+        var key = (pos.X, pos.Y, pos.Z);
+        if (unavailableCarvings.Contains(key) || !expectedChisel.TryGetValue(key, out var target) || target.Position.Y >= visibleLayers ||
+            Clip?.Invoke(target.Position.X, target.Position.Y, target.Position.Z) == false ||
+            ChiselBrush.Active(player, selection) is not { } brush) return false;
+        var accessor = capi.World.BlockAccessor;
+        var entity = accessor.GetBlockEntity(pos);
+        var micro = entity as BlockEntityMicroBlock;
+        if (micro == null && accessor.GetBlock(pos) is not { Id: > 0 }) return false;
+        // A chisel can mutate its block entity without replacing the block or raising BlockChanged.
+        bool unchanged = lastTarget == key && lastSource != null && micro?.VoxelCuboids != null &&
+            micro.BlockIds != null && lastSource.BlockIds.AsSpan().SequenceEqual(micro.BlockIds) &&
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(micro.VoxelCuboids).SequenceEqual(lastSource.VoxelCuboids);
+        if (!unchanged)
+        {
+            var source = micro == null ? CaptureWholeBlock(pos) :
+                BlockEntityCapture.TryCaptureChisel(micro, target.Position, false);
+            if (source == null) return false;
+            if (lastTarget != key || lastSource == null || !lastSource.BlockIds.SequenceEqual(source.BlockIds)
+                || !lastSource.VoxelCuboids.SequenceEqual(source.VoxelCuboids))
+            {
+                var live = ChiselVoxelComparer.CreateSnapshot(source);
+                if (mode != MatchingMode.Strict && !expectedChiselSnapshots.ContainsKey(key))
+                {
+                    expectedChiselSnapshots.Clear();
+                    expectedChiselSnapshots[key] = ChiselVoxelComparer.CreateSnapshot(target);
+                }
+                if (!expectedChiselSnapshots.TryGetValue(key, out var wanted)) return false;
+                if (!live.IsValid || !wanted.IsValid) return false;
+                guide = new ChiselGuide(wanted, live);
+                lastTarget = key;
+                lastSource = source;
+                chiselComparisons.Remove(key);
+            }
+        }
+        Cuboidf? box = null;
+        if (brush is { Paint: false, Size: > 0 } && micro is BlockEntityChisel chisel && chisel.DetailingMode)
+        {
+            var boxes = chisel.GetSelectionBoxes(accessor, pos, player);
+            if (boxes != null && (uint)selection.SelectionBoxIndex < boxes.Length) box = boxes[selection.SelectionBoxIndex];
+        }
+        chiselDiffRenderer.Focus(selection, guide!, brush, brush.Target(selection, box));
+        return true;
+    }
+
     private void CompareSpecialData()
     {
-        chiselHighlights.Clear();
         if (mode != MatchingMode.Strict) return;
         foreach (var pair in expectedEntities)
         {
@@ -271,28 +372,33 @@ internal sealed class BuildwrightTracker : IDisposable
         }
         foreach (var pair in expectedChisel)
         {
-            if (!chiselComparisons.TryGetValue(pair.Key, out var comparison))
+            // Missing and incorrect block types already have their own marks.
+            if (!Current.MatchedPositions.Contains(pair.Key)) continue;
+            var location = new Int3(pair.Key.X, pair.Key.Y, pair.Key.Z);
+            if (!expectedChiselSnapshots.TryGetValue(pair.Key, out var wanted) || !wanted.IsValid)
             {
-                var pos = new BlockPos(pair.Key.X, pair.Key.Y, pair.Key.Z, origin.dimension);
-                var entity = capi.World.BlockAccessor.GetBlockEntity(pos);
-                var actualChisel = entity == null ? null : BlockEntityCapture.TryCaptureChisel(entity,
-                    pair.Value.Position, includeOriginalVoxelCuboids: false);
-                var actualForVoxels = actualChisel ?? CaptureWholeBlock(pos);
-                var differences = ChiselVoxelComparer.GetDifferences(expectedChiselSnapshots[pair.Key], actualForVoxels);
-                comparison = new ChiselComparison(differences, actualChisel != null && differences.Count == 0
-                    && BlockEntityCapture.ChiselMetadataEquals(pair.Value, actualChisel));
+                MarkUnknown(location, "Chisel comparison unavailable");
+                continue;
+            }
+            var pos = new BlockPos(pair.Key.X, pair.Key.Y, pair.Key.Z, origin.dimension);
+            var entity = capi.World.BlockAccessor.GetBlockEntity(pos);
+            if (!chiselComparisons.TryGetValue(pair.Key, out var comparison) ||
+                entity is not BlockEntityMicroBlock micro || !comparison.Unchanged(micro))
+            {
+                var actual = entity == null ? null : BlockEntityCapture.TryCaptureChisel(entity, pair.Value.Position, false);
+                if (actual == null)
+                {
+                    MarkUnknown(location, "Chisel comparison unavailable");
+                    continue;
+                }
+                bool same = ChiselVoxelComparer.HasSameVoxelMaterials(wanted, actual);
+                comparison = new ChiselComparison(actual, !same, same && BlockEntityCapture.ChiselMetadataEquals(pair.Value, actual));
                 chiselComparisons[pair.Key] = comparison;
             }
 
-            foreach (var difference in comparison.Differences)
-                chiselHighlights.Add(new ChiselVoxelHighlight(pair.Key.X, pair.Key.Y, pair.Key.Z,
-                    difference.X, difference.Y, difference.Z, difference.Kind));
-
             if (!comparison.Matches)
-            {
-                MarkSpecialWrong(new Int3(pair.Key.X, pair.Key.Y, pair.Key.Z), "Chisel voxel data differs");
-                if (comparison.Differences.Count == 0) AddExpectedChiselAsMaterialError(pair.Key, expectedChiselSnapshots[pair.Key]);
-            }
+                MarkSpecialWrong(new Int3(pair.Key.X, pair.Key.Y, pair.Key.Z),
+                    comparison.HasVoxelDifferences ? "Chisel voxel data differs" : "Chisel metadata differs");
         }
     }
 
@@ -311,14 +417,6 @@ internal sealed class BuildwrightTracker : IDisposable
             BlockIds = new[] { block.Id },
             VoxelCuboids = new[] { 0x00fff000u }
         };
-    }
-
-    private void AddExpectedChiselAsMaterialError((int X, int Y, int Z) world, ChiselVoxelComparer.Snapshot expectedSnapshot)
-    {
-        var empty = new ChiselVoxelData();
-        foreach (var voxel in ChiselVoxelComparer.GetDifferences(expectedSnapshot, empty))
-            chiselHighlights.Add(new ChiselVoxelHighlight(world.X, world.Y, world.Z,
-                voxel.X, voxel.Y, voxel.Z, ChiselVoxelDiffKind.Material));
     }
 
     private void CompareFluids()
@@ -401,7 +499,7 @@ internal sealed class BuildwrightTracker : IDisposable
 
     private void MarkSpecialWrong(Int3 position, string detail)
     {
-        var alreadyWrong = Current.Cells.Any(cell => cell.Kind == DiffKind.Wrong
+        var alreadyWrong = Current.Cells.Any(cell => cell.Kind is (DiffKind.Wrong or DiffKind.Missing or DiffKind.Unknown)
             && cell.Position.X == position.X && cell.Position.Y == position.Y && cell.Position.Z == position.Z);
         if (alreadyWrong) return;
         RemoveMatched(position);
@@ -471,31 +569,32 @@ internal sealed class BuildwrightTracker : IDisposable
 
     private void RefreshHighlights()
     {
-        var entityOutlines = Current.Cells
-            .Where(IsSpecialDataWrong)
-            .Where(cell => !expectedChisel.ContainsKey((cell.Position.X, cell.Position.Y, cell.Position.Z)))
-            .Select(cell => new BlockPos(cell.Position.X, cell.Position.Y, cell.Position.Z, origin.dimension))
-            .ToList();
-        var cells = Current.Cells
-            .Where(cell => cell.Kind is DiffKind.Wrong or DiffKind.Extra)
-            .Where(cell => !IsSpecialDataWrong(cell))
-            .Where(cell => !expectedChisel.ContainsKey((cell.Position.X, cell.Position.Y, cell.Position.Z)))
-            .ToList();
-        var positions = cells.Select(cell => new BlockPos(cell.Position.X, cell.Position.Y, cell.Position.Z, origin.dimension)).ToList();
-        var colors = cells.Select(cell => cell.Kind == DiffKind.Extra
-            ? ColorUtil.ColorFromRgba(255, 145, 30, 170)
-            : ColorUtil.ColorFromRgba(235, 45, 45, 160)).ToList();
-        capi.World.HighlightBlocks(capi.World.Player, DiffHighlightSlot, positions, colors,
-            Vintagestory.API.Client.EnumHighlightBlocksMode.Absolute,
-            Vintagestory.API.Common.EnumHighlightShape.Arbitrary);
-        diffOutlineRenderer.SetBlocks(entityOutlines);
-        chiselDiffRenderer.SetHighlights(chiselHighlights);
+        var marks = new List<DiffMark>();
+        int mask = 0;
+        var anchor = new Int3(origin.X, origin.Y, origin.Z);
+        var camera = capi.World.Player?.Entity?.CameraPos;
+        foreach (var cell in Current.Cells)
+        {
+            var p = cell.Position;
+            // Keep the full projection and counts, but limit the dense overlay on large builds.
+            if (Current.Cells.Count > 8192 && camera != null &&
+                (Math.Abs(p.X - camera.X) > 24 || Math.Abs(p.Y - camera.Y) > 24 || Math.Abs(p.Z - camera.Z) > 24))
+                continue;
+            if ((mirror == MirrorAxis.Y ? origin.Y - p.Y : p.Y - origin.Y) + anchorOffset.Y >= visibleLayers) continue;
+            if (Clip != null)
+            {
+                var local = BlueprintTransforms.WorldToCell(p, anchorOffset, anchor, rotation, mirror);
+                if (!Clip(local.X, local.Y, local.Z)) continue;
+            }
+            var kind = DiffMark.Classify(cell, mode);
+            if (DisplayMode == GhostDisplayMode.Missing && kind != MarkKind.Missing ||
+                DisplayMode == GhostDisplayMode.Wrong && kind == MarkKind.Missing) continue;
+            mask |= 1 << (int)kind;
+            marks.Add(new(p.X, p.Y, p.Z, kind));
+        }
+        LegendMask = mask;
+        diffOutlineRenderer.SetBlocks(marks, origin.dimension);
     }
-
-    private static bool IsSpecialDataWrong(DiffCell cell) =>
-        cell.Kind == DiffKind.Wrong
-        && string.IsNullOrWhiteSpace(cell.ExpectedCode)
-        && string.IsNullOrWhiteSpace(cell.ActualCode);
 
     public void Dispose()
     {
@@ -506,10 +605,14 @@ internal sealed class BuildwrightTracker : IDisposable
         chiselDiffRenderer.Dispose();
         diffOutlineRenderer.Dispose();
         capi.Event.BlockChanged -= OnBlockChanged;
-        capi.World.HighlightBlocks(capi.World.Player, DiffHighlightSlot, new List<BlockPos>(),
-            Vintagestory.API.Client.EnumHighlightBlocksMode.Absolute,
-            Vintagestory.API.Common.EnumHighlightShape.Arbitrary);
     }
 
-    private sealed record ChiselComparison(IReadOnlyList<ChiselVoxelDifference> Differences, bool Matches);
+    private sealed record ChiselComparison(ChiselVoxelData Source, bool HasVoxelDifferences, bool Matches)
+    {
+        internal bool Unchanged(BlockEntityMicroBlock micro) =>
+            Source.DecorRotations == micro.DecorRotations && Source.Rotation == BlockEntityCapture.ReadRotation(micro)
+            && Source.DecorIds.AsSpan().SequenceEqual(micro.DecorIds)
+            && Source.BlockIds.AsSpan().SequenceEqual(micro.BlockIds)
+            && System.Runtime.InteropServices.CollectionsMarshal.AsSpan(micro.VoxelCuboids).SequenceEqual(Source.VoxelCuboids);
+    }
 }

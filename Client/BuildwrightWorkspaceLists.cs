@@ -5,39 +5,110 @@ namespace Buildwright.Client;
 internal sealed partial class BuildwrightWorkspaceDialog
 {
     private string directory = "", query = "", search = "", folder = "";
-    private int libraryPage, materialPage, diffPage;
+    private int materialPage, diffPage;
 
     private void FileRows()
     {
-        Line(state.BlueprintName ?? W("blueprint-empty"));
+        const int width = 276;
+        void Export(BlueprintModelFormat? format = null, BlueprintFileKind kind = BlueprintFileKind.NativeJson) =>
+            owner.WorkspaceExportBlueprint(blueprintName, format, selectedPath, kind);
+
+        void Load()
+        {
+            if (selectedPath != null) owner.LoadBlueprintFromLibraryPath(selectedPath);
+            else if (owner.WorkspaceLoadBlueprint(blueprintName) is { } loaded) SelectFile(loaded);
+        }
+
+        void Reveal(string? path)
+        {
+            if (path == null) return;
+            Navigate(path[..Math.Max(0, path.LastIndexOf('/'))]);
+            SelectFile(path);
+            revealPath = path;
+        }
+
+        void Rename()
+        {
+            if (selectedPath == null) { capi.ShowBuildwrightError(L("ui.library.select-file")); return; }
+            if (string.IsNullOrWhiteSpace(targetName)) { capi.ShowBuildwrightError(L("chat.enter-blueprint-name")); return; }
+            Reveal(owner.LibraryRename(selectedPath, targetName));
+        }
+
+        void Delete()
+        {
+            if (selectedPath is not { } path) return;
+            Confirm(L("ui.library.confirm-delete", path), () =>
+            {
+                if (!owner.LibraryDelete(path)) return;
+                selectedPath = null;
+                blueprintName = targetName = "";
+                libraryEntries = null;
+                fileScroll.Offset = 0;
+            });
+        }
+
+        string destination = Page == BuildwrightWorkspacePage.Library ? directory : "";
+        void Duplicate(bool template) =>
+            Reveal(owner.WorkspaceDuplicateBlueprint(blueprintName, targetName, template, selectedPath, destination));
+
+        if (selectedPath is { } file)
+            rows.Add((c, y) =>
+            {
+                Label(c, y, file, 0, width - 76);
+                Icon(c, 218, y, "load", W("load-preview"), Load);
+                Icon(c, 256, y, "trash-can", L("ui.library.delete"), Delete);
+            });
+        if (selectedPath == null || Page != BuildwrightWorkspacePage.Library)
+            rows.Add((c, y) =>
+            {
+                bool showLibraryButton = Page != BuildwrightWorkspacePage.Library;
+                int fieldWidth = width - (showLibraryButton ? 76 : 38);
+                Input(c, y, 0, fieldWidth, W("blueprint-name"), blueprintName, ChangeFileName);
+                Icon(c, fieldWidth + 18, y, "load", W("load-preview"), Load);
+                if (showLibraryButton)
+                    Icon(c, 256, y, "bookshelf", W("open-library"), () => ShowPage(BuildwrightWorkspacePage.Library));
+            });
         rows.Add((c, y) =>
         {
-            Input(c, y, 0, 220, W("blueprint-name"), blueprintName, v => blueprintName = v);
-            Icon(c, 238, y, "load", W("load-preview"), () => owner.WorkspaceLoadBlueprint(blueprintName));
-            Icon(c, 276, y, "bookshelf", W("open-library"), () => ShowPage(BuildwrightWorkspacePage.Library));
+            Input(c, y, 0, 174, L("ui.library.new-name"), targetName, v => targetName = v);
+            Button(c, y, 180, 96, L("ui.library.rename"), Rename);
         });
         rows.Add((c, y) =>
         {
-            Input(c, y, 0, 258, W("import-path"), importPath, v => importPath = v);
-            Icon(c, 276, y, "import", W("import"), () => owner.WorkspaceImportBlueprint(importPath, blueprintName));
+            Button(c, y, 0, 135, W("duplicate"), () => Duplicate(false));
+            Button(c, y, 141, 135, W("template"), () => Duplicate(true));
         });
         rows.Add((c, y) =>
         {
-            Label(c, y, W("export-title"), 0, 258, W("export-hint"));
-            Icon(c, 276, y, "open-folder", L("ui.library.open-exports"), owner.OpenExportDirectory);
+            Input(c, y, 0, width - 38, W("import-path"), importPath, v => importPath = v);
+            Icon(c, 256, y, "import", W("import"), () =>
+            {
+                var path = owner.WorkspaceImportBlueprint(importPath, selectedPath == null ? blueprintName : "", destination);
+                if (path != null) importPath = "";
+                Reveal(path);
+            });
         });
-        Pair("JSON", () => owner.WorkspaceExportBlueprint(blueprintName),
-            W("preview"), () => owner.WorkspaceExportBlueprint(blueprintName, BlueprintModelFormat.PreviewFolder),
-            L("ui.library.export-native"), L("ui.library.export-preview"));
-        Pair("Blockbench", () => owner.WorkspaceExportBlueprint(blueprintName, BlueprintModelFormat.Blockbench),
-            "Blender", () => owner.WorkspaceExportBlueprint(blueprintName, BlueprintModelFormat.BlenderGlb),
-            L("ui.library.export-blockbench"), L("ui.library.export-blender"));
-        Pair(W("item-model"), () => owner.WorkspaceExportBlueprint(blueprintName, BlueprintModelFormat.ItemShape),
-            "STL", () => owner.WorkspaceExportBlueprint(blueprintName, BlueprintModelFormat.PrintStl),
-            L("ui.library.export-model"), L("ui.library.export-print"));
-        rows.Add((c, y) => Input(c, y, 0, Width, W("copy-name"), targetName, v => targetName = v));
-        Pair(W("duplicate"), () => owner.WorkspaceDuplicateBlueprint(blueprintName, targetName, false),
-            W("template"), () => owner.WorkspaceDuplicateBlueprint(blueprintName, targetName, true));
+        rows.Add((c, y) =>
+        {
+            Label(c, y, W("export-title"), 0, width - 38);
+            Icon(c, 256, y, "open-folder", L("ui.library.open-exports"), owner.OpenExportDirectory);
+        });
+        rows.Add((c, y) =>
+        {
+            Button(c, y, 0, 88, ".vsbp", () => Export(kind: BlueprintFileKind.BuildwrightZip), L("ui.library.export"));
+            Button(c, y, 94, 88, "JSON", () => Export(), L("ui.library.export-native"));
+            Button(c, y, 188, 88, W("preview"), () => Export(BlueprintModelFormat.PreviewFolder), L("ui.library.export-preview"));
+        });
+        rows.Add((c, y) =>
+        {
+            Button(c, y, 0, 135, "Blockbench", () => Export(BlueprintModelFormat.Blockbench), L("ui.library.export-blockbench"));
+            Button(c, y, 141, 135, "Blender", () => Export(BlueprintModelFormat.BlenderGlb), L("ui.library.export-blender"));
+        });
+        rows.Add((c, y) =>
+        {
+            Button(c, y, 0, 135, W("item-model"), () => Export(BlueprintModelFormat.ItemShape), L("ui.library.export-model"));
+            Button(c, y, 141, 135, "STL", () => Export(BlueprintModelFormat.PrintStl), L("ui.library.export-print"));
+        });
     }
 
     private void ListRows<T>(IReadOnlyList<T> items, int size, int current, Action<int> select, Action<T> add)
@@ -48,56 +119,6 @@ internal sealed partial class BuildwrightWorkspaceDialog
         select(index);
         foreach (var item in items.Skip(index * size).Take(size)) add(item);
         if (pages > 1) rows.Add((c, y) => Pager(c, y, index, pages, select));
-    }
-
-    private void LibraryRows(int capacity)
-    {
-        var entries = owner.GetBlueprintLibraryEntries(directory, search, 0);
-        void Navigate(string path)
-        {
-            directory = path;
-            query = search = "";
-            libraryPage = sectionIndex = 0;
-        }
-        rows.Add((c, y) =>
-        {
-            Label(c, y, "/" + directory, 0, 258);
-            if (directory.Length > 0)
-                Icon(c, 276, y, "arrow-up", L("ui.library.up"), () => Navigate(directory[..Math.Max(0, directory.LastIndexOf('/'))]));
-        });
-        rows.Add((c, y) =>
-        {
-            Input(c, y, 0, 258, L("ui.library.search"), query, v => query = v);
-            Icon(c, 276, y, "magnifying-glass", L("ui.library.search"), () => { search = query; libraryPage = 0; });
-        });
-        if (entries.Count == 0) Line(L("ui.library.empty"));
-        ListRows(entries, Math.Min(10, capacity - 4), libraryPage, i => libraryPage = i, entry =>
-        {
-            string tip = entry.RelativePath;
-            if (entry.Summary is { } summary) tip += "\n" + W("selection-state", summary.Dimensions, summary.BlockCount);
-            if (entry.IsUnreadable) tip += "\n" + L("ui.library.unreadable");
-            rows.Add((c, y) =>
-            {
-                if (entry.IsUnreadable) { Label(c, y, entry.Name, tip: tip); return; }
-                void Open()
-                {
-                    if (entry.IsDirectory) Navigate(entry.RelativePath);
-                    else owner.LoadBlueprintFromLibraryPath(entry.RelativePath);
-                }
-                Icon(c, 12, y, entry.IsDirectory ? "open-folder" : "blueprint", tip, Open);
-                Button(c, y, 38, 258, entry.Name, Open, tip);
-            });
-        });
-        rows.Add((c, y) =>
-        {
-            Input(c, y, 0, 258, L("ui.library.new-folder"), folder, v => folder = v);
-            Icon(c, 276, y, "full-folder", L("ui.library.new-folder"), () =>
-            {
-                var result = owner.LibraryCreateFolder(directory, folder);
-                capi.ShowChatMessage(result.Message);
-                if (result.Success) { folder = ""; Navigate(directory); }
-            });
-        });
     }
 
     private void MaterialRows(int capacity)

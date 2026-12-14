@@ -35,6 +35,8 @@ public sealed class BuildwrightModSystem : ModSystem
     private BuildwrightGhostRenderer? activeRenderer;
     private BuildwrightTracker? activeTracker;
     private BuildwrightHud? activeHud;
+    internal System.Drawing.Rectangle LegendBounds =>
+        activeHud?.IsOpened() == true ? activeHud.LegendBounds : default;
     private BuildwrightControlHud? controlHud;
     private BuildwrightSelectionRenderer? selectionRenderer;
     private BlockSchematic? activeSchematic;
@@ -87,7 +89,8 @@ public sealed class BuildwrightModSystem : ModSystem
     private void OnControlHudTick(float dt)
     {
         workspaceDialog?.RefreshState();
-        var showControls = workspaceDialog?.IsOpened() != true && ShouldShowControlHud();
+        var showControls = ShouldShowControlHud() && (workspaceDialog?.IsOpened() != true ||
+            workspaceDialog.DialogType == EnumDialogType.HUD && activeTracker?.GuideHint != null);
         if (controlHud != null)
         {
             if (showControls)
@@ -131,7 +134,7 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         // Let the progress HUD's material list consume the wheel before the
         // stick tool mode/selection handler sees it.
-        if (activeHud?.IsMouseOverMaterials() == true) return;
+        if (activeHud?.IsMouseOverMaterials() == true || workspaceDialog?.IsMouseOverFilePanels() == true) return;
         if (workspaceDialog?.Confirming == true || args.IsHandled || !config.ToolItemEnabled || !IsProjectionStickHeld()) return;
         var amount = args.delta != 0 ? args.delta : Math.Sign(args.deltaPrecise);
         if (amount == 0) return;
@@ -192,9 +195,7 @@ public sealed class BuildwrightModSystem : ModSystem
                 SelectNextSelectionCorner();
                 break;
             case BuildwrightToolMode.SchematicPlacement or BuildwrightToolMode.PasteSchematic or BuildwrightToolMode.GridPaste or BuildwrightToolMode.Rebuild:
-                capi?.ShowChatMessage("[Buildwright] " + (activeRenderer == null
-                    ? BuildwrightLang.Get("chat.no-active-ghost")
-                    : BuildwrightLang.Get("chat.tool-projection-selected", activeName ?? string.Empty)));
+                if (activeRenderer == null) capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost"));
                 break;
             default:
                 Status();
@@ -206,17 +207,16 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (capi == null || activeRenderer == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.no-active-ghost"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost"));
             return;
         }
         if (!activeRenderer.SnapToTarget())
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.aim-block"));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.aim-block"));
             return;
         }
         if (activeRenderer.IsFloating) activeRenderer.Place();
         BuildTracker();
-        capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-positioned"));
     }
 
     private void SetGridAnchor(bool first)
@@ -224,11 +224,10 @@ public sealed class BuildwrightModSystem : ModSystem
         var target = GetTargetAnchor();
         if (target == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.aim-block"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.aim-block"));
             return;
         }
         if (first) gridStart = target; else gridEnd = target;
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get(first ? "chat.tool-grid-start" : "chat.tool-grid-end", target));
     }
 
     private void SetMoveTarget()
@@ -236,12 +235,12 @@ public sealed class BuildwrightModSystem : ModSystem
         var target = capi?.World.Player?.CurrentBlockSelection?.Position;
         if (target == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.aim-block"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.aim-block"));
             return;
         }
         if (!selection.HasSelection)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-requires-selection"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-requires-selection"));
             return;
         }
         if (toolMoveRenderer is { IsFloating: true }) toolMoveRenderer.Place();
@@ -251,7 +250,6 @@ public sealed class BuildwrightModSystem : ModSystem
             ClearMovePreview();
             return;
         }
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-move-target", toolMoveTarget));
     }
 
     private void NudgeMoveTarget(int amount)
@@ -308,7 +306,7 @@ public sealed class BuildwrightModSystem : ModSystem
         catch (Exception exception)
         {
             capi.Logger.Error("[buildwright] Failed to build move preview: {0}", exception);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-operation-failed", exception.Message));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-operation-failed", exception.Message));
             return false;
         }
     }
@@ -328,11 +326,10 @@ public sealed class BuildwrightModSystem : ModSystem
         var block = target == null ? null : capi?.World.BlockAccessor.GetBlock(target);
         if (block == null || block.Id == 0)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.aim-block"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.aim-block"));
             return;
         }
         if (primary) toolPrimaryBlock = block.Code; else toolSecondaryBlock = block.Code;
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get(primary ? "chat.tool-primary-block" : "chat.tool-secondary-block", block.Code));
     }
 
     private BlockPos? GetTargetAnchor()
@@ -355,7 +352,7 @@ public sealed class BuildwrightModSystem : ModSystem
     private bool IsToolInputActive() => config.ToolItemEnabled && !config.ToolMode.IsDisabled() &&
         IsProjectionStickHeld() && capi?.Input.MouseGrabbed == true;
 
-    private bool ShouldShowControlHud() => config.ToolItemEnabled && !config.ToolMode.IsDisabled() && IsProjectionStickHeld();
+    private bool ShouldShowControlHud() => activeTracker?.GuideHint != null || config.ToolItemEnabled && !config.ToolMode.IsDisabled() && IsProjectionStickHeld();
 
     private bool IsCtrlHeld() => IsKeyHeld(GlKeys.LControl, GlKeys.RControl);
     private bool IsAltHeld() => IsKeyHeld(GlKeys.LAlt, GlKeys.RAlt);
@@ -382,13 +379,12 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (!selection.HasSelection)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-requires-selection"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-requires-selection"));
             return;
         }
 
-        var corner = selection.SelectNextCorner();
+        selection.SelectNextCorner();
         UpdateHighlights();
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.selection-corner-selected", corner));
     }
 
     private BlockFacing ClosestLookingFacing()
@@ -406,6 +402,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private BuildwrightControlHudSnapshot GetControlHudSnapshot()
     {
+        if (activeTracker?.GuideHint is { } carving) return carving;
         var lines = new List<BuildwrightControlHudLine>
         {
             BuildwrightControlHudLine.Title(BuildwrightLang.Get("ui.controls.title")),
@@ -540,22 +537,18 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         config.ToolItemEnabled = !config.ToolItemEnabled;
         StoreConfig();
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get(config.ToolItemEnabled
-            ? "chat.tool-enabled" : "chat.tool-disabled"));
     }
 
     internal void TogglePlayerControl()
     {
         if (workspaceDialog?.IsOpened() != true)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.open-workbench-first"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.open-workbench-first"));
             return;
         }
 
         if (workspaceDialog.Confirming) return;
-        var enablePlayerControl = workspaceDialog.TogglePlayerControl();
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get(enablePlayerControl
-            ? "chat.player-control-enabled" : "chat.player-control-disabled"));
+        workspaceDialog.TogglePlayerControl();
     }
 
     private void CycleToolMode(bool forward)
@@ -567,8 +560,6 @@ public sealed class BuildwrightModSystem : ModSystem
         StoreConfig();
         UpdateHighlights();
         OnControlHudTick(0);
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-mode",
-            (int)config.ToolMode + 1, BuildwrightToolModes.Count, BuildwrightLang.Get(config.ToolMode.LanguageKey())));
     }
 
     private void StoreConfig()
@@ -581,12 +572,12 @@ public sealed class BuildwrightModSystem : ModSystem
         if (capi == null || worldOperations == null) return;
         if (!config.ToolMode.IsExecutable())
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-no-operation"));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-no-operation"));
             return;
         }
         if (!worldOperations.CanModifyWorld(out var reason))
         {
-            capi.ShowChatMessage("[Buildwright] " + reason);
+            capi.ShowBuildwrightError(reason);
             return;
         }
 
@@ -642,12 +633,12 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (activeDocument == null || activeRenderer == null || worldOperations == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-requires-projection"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-requires-projection"));
             return;
         }
         if (activeRenderer.IsFloating)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-lock-projection"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-lock-projection"));
             return;
         }
         ReportToolResult(worldOperations.Place(activeDocument, activeRenderer.Origin, activeRenderer.RotationQuarterTurns,
@@ -658,12 +649,12 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (activeDocument == null || activeRenderer == null || worldOperations == null || gridStart == null || gridEnd == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-requires-grid"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-requires-grid"));
             return;
         }
         if (activeRenderer.IsFloating)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-lock-projection"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-lock-projection"));
             return;
         }
 
@@ -675,7 +666,7 @@ public sealed class BuildwrightModSystem : ModSystem
         var placementCount = GridCount(gridStart.X, gridEnd.X, xStep) * GridCount(gridStart.Y, gridEnd.Y, yStep) * GridCount(gridStart.Z, gridEnd.Z, zStep);
         if (placementCount > MaxGridPlacements)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-grid-limit", placementCount, MaxGridPlacements));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-grid-limit", placementCount, MaxGridPlacements));
             return;
         }
         var anchors = from x in GridAxis(gridStart.X, gridEnd.X, xStep)
@@ -688,7 +679,7 @@ public sealed class BuildwrightModSystem : ModSystem
             var placed = worldOperations.Place(activeDocument, anchor, quarterTurns, activeRenderer.Mirror, onlyMissing: false, clearExtra: false);
             if (!placed.Success)
             {
-                capi?.ShowChatMessage("[Buildwright] " + placed.Error);
+                capi?.ShowBuildwrightError(placed.Error);
                 return;
             }
             result.Placed += placed.Placed;
@@ -712,7 +703,7 @@ public sealed class BuildwrightModSystem : ModSystem
         if (!TryGetToolSelection(out var min, out var max) || toolMoveTarget == null || capi == null || worldOperations == null) return;
         if (toolMoveRenderer is { IsFloating: true })
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-lock-projection"));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-lock-projection"));
             return;
         }
         try
@@ -737,7 +728,7 @@ public sealed class BuildwrightModSystem : ModSystem
         }
         catch (Exception exception)
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-operation-failed", exception.Message));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-operation-failed", exception.Message));
         }
     }
 
@@ -786,7 +777,7 @@ public sealed class BuildwrightModSystem : ModSystem
         max = null!;
         if (!selection.HasSelection)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-requires-selection"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-requires-selection"));
             return false;
         }
         min = selection.Min!;
@@ -798,16 +789,10 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (!result.Success)
         {
-            capi?.ShowChatMessage("[Buildwright] " + result.Error);
+            capi?.ShowBuildwrightError(result.Error);
             return;
         }
-        if (result.Queued)
-        {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.server-request-sent"));
-            return;
-        }
-        if (activeRenderer is { IsFloating: false }) BuildTracker();
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-operation-result", result.Placed, result.Cleared));
+        if (!result.Queued && activeRenderer is { IsFloating: false }) BuildTracker();
     }
 
     private void RegisterCommands(ICoreClientAPI api)
@@ -934,15 +919,13 @@ public sealed class BuildwrightModSystem : ModSystem
         var selectionHit = capi.World.Player?.CurrentBlockSelection;
         if (selectionHit?.Position == null)
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.aim-block"));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.aim-block"));
             return;
         }
         if (config.ToolMode == BuildwrightToolMode.Move) ClearMovePreview();
         if (corner == 1) selection.SetCorner1(selectionHit.Position, selectionHit.Face);
         else selection.SetCorner2(selectionHit.Position);
         UpdateHighlights();
-        var d = selection.Dimensions;
-        capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.corner-set", corner, d.x, d.y, d.z, d.x * d.y * d.z));
     }
 
     private TextCommandResult Resize(TextCommandCallingArgs args, bool grow)
@@ -980,8 +963,7 @@ public sealed class BuildwrightModSystem : ModSystem
         {
             var document = RegionCapture.Capture(capi.World, selection.Min!, selection.Max!, selection.Anchor!, selection.AnchorFace);
             repository.Save(document, name, BlueprintFileKind.BuildwrightZip, overwrite);
-            capi.ShowChatMessage($"[Buildwright] Saved '{name}' ({document.Metadata.Dimensions}).");
-            return TextCommandResult.Success();
+            return TextCommandResult.Success(BuildwrightLang.Get("chat.blueprint-saved", name, document.Metadata.Dimensions));
         }
         catch (Exception ex)
         {
@@ -1084,16 +1066,16 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private BlueprintDocument LoadDocument(string name) => repository!.LoadPath(BlueprintPathForName(name));
 
-    private void ShowCompatibilityWarnings(BlueprintDocument document)
+    private void LogCompatibilityWarnings(BlueprintDocument document)
     {
         if (capi == null) return;
         var inspection = BlueprintInspector.Inspect(document, capi.World, activeMode);
         if (!inspection.VersionCompatible)
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.version-warning", inspection.GameVersion, GameVersion.ShortGameVersion));
+            capi.Logger.Warning("[buildwright] {0}", BuildwrightLang.Get("chat.version-warning", inspection.GameVersion, GameVersion.ShortGameVersion));
         if (inspection.MissingDependencies.Count > 0)
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.missing-dependencies", string.Join(", ", inspection.MissingDependencies)));
+            capi.Logger.Warning("[buildwright] {0}", BuildwrightLang.Get("chat.missing-dependencies", string.Join(", ", inspection.MissingDependencies)));
         if (inspection.UnknownBlocks.Count > 0)
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.unknown-blocks", string.Join(", ", inspection.UnknownBlocks.Take(12))));
+            capi.Logger.Warning("[buildwright] {0}", BuildwrightLang.Get("chat.unknown-blocks", string.Join(", ", inspection.UnknownBlocks.Take(12))));
     }
 
     private TextCommandResult LoadCommand(TextCommandCallingArgs args)
@@ -1145,8 +1127,7 @@ public sealed class BuildwrightModSystem : ModSystem
         activeRenderer = new BuildwrightGhostRenderer(capi, activeMesh, initial, anchorOffset, face,
             config.RenderDistanceBlocks, terrain, beamGuides);
         activeRenderer.SetMatchingMode(activeMode);
-        ShowCompatibilityWarnings(document);
-        capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.ghost-ready", name));
+        LogCompatibilityWarnings(document);
     }
 
     internal static BlockSchematic ParseSchematic(BlueprintDocument document)
@@ -1165,25 +1146,23 @@ public sealed class BuildwrightModSystem : ModSystem
         if (config.ToolMode == BuildwrightToolMode.Move)
         {
             if (toolMoveRenderer != null) ToggleMovePreviewPlacement();
-            else capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.tool-requires-move-target"));
+            else capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-requires-move-target"));
             return;
         }
         if (capi == null || activeRenderer == null || activeSchematic == null || activeName == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.no-active-ghost"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost"));
             return;
         }
         if (activeRenderer.IsFloating)
         {
             activeRenderer.Place();
             BuildTracker();
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.ghost-locked"));
         }
         else
         {
             activeRenderer.Unplace();
             ClearTracker();
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.ghost-unlocked"));
         }
     }
 
@@ -1210,7 +1189,10 @@ public sealed class BuildwrightModSystem : ModSystem
             activeAnchorOffset,
             activeRenderer.Origin, activeRenderer.RotationQuarterTurns, activeRenderer.Mirror, activeMode,
             activeDocument?.ChiselData, activeDocument?.BlockEntities);
-        activeHud = new BuildwrightHud(capi, activeTracker, activeName, WorkspaceCopyMaterials, activeDocument, activeMode);
+        activeTracker.DisplayMode = displayMode;
+        if (clipAxis != null) activeTracker.Clip = BuildClipCell();
+        activeRenderer.PrepareChiselGuide = activeTracker.PrepareChiselGuide;
+        activeHud = new BuildwrightHud(capi, activeTracker, activeName, WorkspaceCopyMaterials, activeDocument, activeMode, controlHud);
         progressHudHidden = false;
         activeHud.TryOpen();
         lastScan = 0;
@@ -1234,8 +1216,7 @@ public sealed class BuildwrightModSystem : ModSystem
         if (activeTracker.IsComplete && !completionReported)
         {
             completionReported = true;
-            capi.TriggerIngameDiscovery(this, "buildwright-complete", "Blueprint complete");
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.complete", activeName ?? string.Empty));
+            capi.TriggerIngameDiscovery(this, "buildwright-complete", BuildwrightLang.Get("chat.complete", activeName ?? ""));
         }
         else if (!activeTracker.IsComplete) completionReported = false;
     }
@@ -1243,7 +1224,7 @@ public sealed class BuildwrightModSystem : ModSystem
     private void CycleMirror()
     {
         var renderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
-        if (renderer == null) { capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.no-active-ghost")); return; }
+        if (renderer == null) { capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost")); return; }
         renderer.CycleMirror();
         if (renderer == toolMoveRenderer) UpdateHighlights();
         else if (!renderer.IsFloating) BuildTracker();
@@ -1632,7 +1613,7 @@ public sealed class BuildwrightModSystem : ModSystem
         {
             CloseWorkspace();
             capi.Logger.Error("[buildwright] Failed to open workspace: {0}", exception);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("ui.workbench.open-failed"));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("ui.workbench.open-failed"));
         }
     }
 
@@ -1686,20 +1667,19 @@ public sealed class BuildwrightModSystem : ModSystem
         ClearMovePreview();
         selection.Clear();
         ClearHighlights();
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.selection-cleared"));
     }
 
     internal void WorkspaceResize(string direction, int amount, bool grow)
     {
         if (!selection.HasSelection)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.set-corner1-first"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.set-corner1-first"));
             return;
         }
         var face = BlockFacing.FromCode(direction.ToLowerInvariant());
         if (face == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.direction-invalid"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.direction-invalid"));
             return;
         }
         if (grow) selection.Grow(face, Math.Max(1, amount));
@@ -1708,92 +1688,114 @@ public sealed class BuildwrightModSystem : ModSystem
         else UpdateHighlights();
     }
 
-    internal void WorkspaceSaveBlueprint(string name)
+    internal (int X, int Y, int Z, int Dimension)? SelectionOrigin =>
+        selection.Min is { } pos ? (pos.X, pos.Y, pos.Z, pos.dimension) : null;
+
+    internal BlueprintDocument CaptureSelection() =>
+        RegionCapture.Capture(capi!.World, selection.Min!, selection.Max!, selection.Anchor!, selection.AnchorFace);
+
+    internal string SaveCommunityBlueprint(BlueprintDocument document, string name) =>
+        repository!.SaveInFolder(document, name, "");
+
+    internal BlueprintDocument ReadLibraryPreview(string path) => repository!.LoadPath(path);
+
+    internal string? WorkspaceSaveBlueprint(string name, string directory = "")
     {
-        if (capi == null || repository == null) return;
-        if (!selection.HasSelection)
+        if (capi == null || repository == null) return null;
+        if (!selection.HasSelection || string.IsNullOrWhiteSpace(name))
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.set-both-corners"));
-            return;
+            capi.ShowBuildwrightError(BuildwrightLang.Get(!selection.HasSelection ? "chat.set-both-corners" : "chat.enter-blueprint-name"));
+            return null;
         }
         try
         {
-            var document = RegionCapture.Capture(capi.World, selection.Min!, selection.Max!, selection.Anchor!, selection.AnchorFace);
-            repository.Save(document, name, BlueprintFileKind.BuildwrightZip, overwrite: false);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-saved", name, document.Metadata.Dimensions));
+            var safeName = BlueprintRepository.SanitizeName(name);
+            var document = CaptureSelection();
+            var path = repository.SaveInFolder(document, safeName, directory);
+            return path;
         }
         catch (Exception exception)
         {
             capi.Logger.Error("[buildwright] workbench save failed: {0}", exception);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-save-failed", exception.Message));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.blueprint-save-failed", exception.Message));
+            return null;
         }
     }
 
-    internal void WorkspaceLoadBlueprint(string name)
+    internal string? WorkspaceLoadBlueprint(string name)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.enter-blueprint-name"));
-            return;
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.enter-blueprint-name"));
+            return null;
         }
-        LoadBlueprintFromLibrary(name.Trim());
+        return LoadBlueprintFromLibrary(name.Trim());
     }
 
-    internal void WorkspaceImportBlueprint(string path, string name)
+    internal string? WorkspaceImportBlueprint(string path, string name, string directory)
     {
-        if (repository == null || capi == null) return;
+        if (repository == null || capi == null) return null;
         try
         {
             var fullPath = Path.GetFullPath(path);
             if (!File.Exists(fullPath)) throw new FileNotFoundException("Import file does not exist.", fullPath);
             var document = new BlueprintCodec().Read(fullPath);
             var destination = string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(fullPath) : name.Trim();
-            repository.Save(document, destination, BlueprintFileKind.BuildwrightZip, overwrite: true);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-imported", destination));
+            var saved = repository.SaveInFolder(document, destination, directory);
+            return saved;
         }
         catch (Exception exception)
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-import-failed", exception.Message));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.blueprint-import-failed", exception.Message));
+            return null;
         }
     }
 
-    internal void WorkspaceExportBlueprint(string name, BlueprintModelFormat? modelFormat = null)
+    internal void WorkspaceExportBlueprint(string name, BlueprintModelFormat? modelFormat = null, string? path = null,
+        BlueprintFileKind kind = BlueprintFileKind.NativeJson)
     {
         if (capi == null) return;
         try
         {
-            var document = string.IsNullOrWhiteSpace(name)
+            var document = path != null ? ReadLibraryPreview(path) : string.IsNullOrWhiteSpace(name)
                 ? activeDocument ?? throw new InvalidOperationException(BuildwrightLang.Get("ui.workbench.export-select-first"))
                 : LoadDocument(name.Trim());
             if (modelFormat != null)
             {
-                capi.ShowChatMessage("[Buildwright] " + BlueprintItemModelExport.Export(capi, ExportDirectory, document, modelFormat.Value));
+                var report = BlueprintItemModelExport.Export(capi, ExportDirectory, document, modelFormat.Value);
+                capi.Logger.Notification("[buildwright] {0}", report);
                 return;
             }
-            var fullPath = BlueprintExporter.Export(ExportDirectory, document, BlueprintFileKind.NativeJson);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-exported", document.Metadata.Name, fullPath));
+            var fullPath = BlueprintExporter.Export(ExportDirectory, document, kind);
+            capi.Logger.Notification("[buildwright] Exported {0}", fullPath);
         }
         catch (Exception exception)
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-export-failed", exception.Message));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.blueprint-export-failed", exception.Message));
         }
     }
 
-    internal void WorkspaceDuplicateBlueprint(string source, string target, bool template)
+    internal string? WorkspaceDuplicateBlueprint(string source, string target, bool template, string? path, string directory)
     {
-        if (repository == null || capi == null) return;
+        if (repository == null || capi == null) return null;
+        if (string.IsNullOrWhiteSpace(target) || (path == null && string.IsNullOrWhiteSpace(source)))
+        {
+            capi.ShowBuildwrightError(BuildwrightLang.Get(string.IsNullOrWhiteSpace(target)
+                ? "chat.enter-blueprint-name" : "ui.library.select-file"));
+            return null;
+        }
         try
         {
-            var document = LoadDocument(source.Trim());
+            var document = path != null ? repository.LoadPath(path) : LoadDocument(source.Trim());
             if (template && !document.Metadata.Capabilities.Contains("template", StringComparer.OrdinalIgnoreCase))
                 document.Metadata.Capabilities.Add("template");
-            repository.Save(document, target.Trim(), BlueprintFileKind.BuildwrightZip, overwrite: false);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-saved", target,
-                template ? "template" : "copy"));
+            var saved = repository.SaveInFolder(document, target, directory);
+            return saved;
         }
         catch (Exception exception)
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-save-failed", exception.Message));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.blueprint-save-failed", exception.Message));
+            return null;
         }
     }
 
@@ -1804,7 +1806,7 @@ public sealed class BuildwrightModSystem : ModSystem
         var renderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
         if (renderer == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.no-active-ghost"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost"));
             return;
         }
         renderer.Rotate(quarterTurns);
@@ -1817,7 +1819,7 @@ public sealed class BuildwrightModSystem : ModSystem
         var renderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
         if (renderer == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.no-active-ghost"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost"));
             return;
         }
         renderer.SetMirror(mirror);
@@ -1832,7 +1834,7 @@ public sealed class BuildwrightModSystem : ModSystem
         var renderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
         if (capi == null || renderer == null || renderer.IsFloating)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.lock-before-move"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.lock-before-move"));
             return;
         }
         renderer.MoveRelative(capi, forward, right, up);
@@ -1852,7 +1854,7 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (!float.TryParse(value, out var alpha))
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.opacity-invalid"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.opacity-invalid"));
             return;
         }
         config.GhostAlpha = Math.Clamp(alpha, 0.05f, 1f);
@@ -1894,52 +1896,40 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (GetMaterialRequirements() == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.load-blueprint-first"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.load-blueprint-first"));
             return;
         }
         ExportMaterials("copy");
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.materials-copied"));
     }
 
     private void WorkspaceCopyMaterials(string text)
     {
         if (capi == null) return;
         capi.Forms.SetClipboardText(text);
-        capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.materials-copied"));
     }
 
     internal void WorkspacePlace(bool onlyMissing, bool clearExtra)
     {
         if (activeDocument == null || activeRenderer == null || worldOperations == null || capi == null)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.load-lock-blueprint"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.load-lock-blueprint"));
             return;
         }
         if (activeRenderer.IsFloating)
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.lock-before-world"));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.lock-before-world"));
             return;
         }
         var result = worldOperations.Place(activeDocument, activeRenderer.Origin, activeRenderer.RotationQuarterTurns,
             activeRenderer.Mirror, onlyMissing, clearExtra);
-        if (!result.Success)
-        {
-            capi.ShowChatMessage("[Buildwright] " + result.Error);
-            return;
-        }
-        if (result.Queued)
-        {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.server-request-sent"));
-            return;
-        }
-        capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.world-operation-result", result.Placed, result.Cleared));
+        if (!result.Success) capi.ShowBuildwrightError(result.Error);
     }
 
     internal void WorkspaceCloneOrMoveRegion(bool move, int dx, int dy, int dz)
     {
         if (capi == null || worldOperations == null || !selection.HasSelection)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.select-region-first"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.select-region-first"));
             return;
         }
         try
@@ -1951,13 +1941,10 @@ public sealed class BuildwrightModSystem : ModSystem
                     selection.Min!, selection.Max!)
                 : worldOperations.Place(document, target, 0, MirrorAxis.None, false, true);
             if (!placed.Success) throw new InvalidOperationException(placed.Error);
-            if (placed.Queued) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.server-request-sent")); return; }
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.region-operation-result",
-                move ? "Moved" : "Cloned", placed.Placed, placed.Cleared));
         }
         catch (Exception exception)
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.region-operation-failed", exception.Message));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.region-operation-failed", exception.Message));
         }
     }
 
@@ -1965,7 +1952,7 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (capi == null || worldOperations == null || !selection.HasSelection)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.select-region-first"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.select-region-first"));
             return;
         }
         try
@@ -1975,12 +1962,10 @@ public sealed class BuildwrightModSystem : ModSystem
             var placed = worldOperations.PlaceAndClearSource(document, selection.Anchor!, turns, MirrorAxis.None,
                 false, true, selection.Min!, selection.Max!);
             if (!placed.Success) throw new InvalidOperationException(placed.Error);
-            if (placed.Queued) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.server-request-sent")); return; }
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.region-rotated", turns * 90));
         }
         catch (Exception exception)
         {
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.region-rotation-failed", exception.Message));
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.region-rotation-failed", exception.Message));
         }
     }
 
@@ -1988,7 +1973,7 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (capi == null || worldOperations == null || !selection.HasSelection)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.select-region-first"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.select-region-first"));
             return;
         }
         try
@@ -1997,12 +1982,10 @@ public sealed class BuildwrightModSystem : ModSystem
             var placed = worldOperations.PlaceAndClearSource(document, selection.Anchor!, 0, mirror, false, true,
                 selection.Min!, selection.Max!);
             if (!placed.Success) throw new InvalidOperationException(placed.Error);
-            if (placed.Queued) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.server-request-sent")); return; }
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.region-mirrored", mirror));
         }
         catch (Exception exception)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.region-mirror-failed", exception.Message));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.region-mirror-failed", exception.Message));
         }
     }
 
@@ -2010,15 +1993,11 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         if (worldOperations == null || !selection.HasSelection)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.select-region-first"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.select-region-first"));
             return;
         }
         var result = worldOperations.ClearRegion(selection.Min!, selection.Max!);
-        capi?.ShowChatMessage(result.Success
-            ? "[Buildwright] " + (result.Queued
-                ? BuildwrightLang.Get("chat.server-request-sent")
-                : BuildwrightLang.Get("chat.region-cleared", result.Cleared))
-            : "[Buildwright] " + result.Error);
+        if (!result.Success) capi?.ShowBuildwrightError(result.Error);
     }
 
     internal List<BlueprintSummary> GetBlueprintSummaries(string query, int sortMode)
@@ -2079,26 +2058,41 @@ public sealed class BuildwrightModSystem : ModSystem
         catch (Exception exception) { return LibraryOperationResult.Fail("粘贴失败：" + exception.Message); }
     }
 
-    internal LibraryOperationResult LibraryRename(string path, string newName)
+    internal string? LibraryRename(string path, string newName)
     {
-        if (repository == null) return LibraryOperationResult.Fail("蓝图库不可用。");
+        if (repository == null || capi == null) return null;
         try
         {
             var renamed = repository.Rename(path, newName);
-            return LibraryOperationResult.Ok($"已重命名为“{renamed}”。");
+            if (activeLibraryPath == path)
+            {
+                activeLibraryPath = renamed;
+                activeName = Path.GetFileNameWithoutExtension(renamed);
+                if (activeDocument != null) activeDocument.Metadata.Name = activeName;
+            }
+            return renamed;
         }
-        catch (Exception exception) { return LibraryOperationResult.Fail("重命名失败：" + exception.Message); }
+        catch (Exception ex)
+        {
+            capi.ShowBuildwrightError(BuildwrightLang.Get("ui.library.rename-failed", ex.Message));
+            return null;
+        }
     }
 
-    internal LibraryOperationResult LibraryDelete(string path)
+    internal bool LibraryDelete(string path)
     {
-        if (repository == null) return LibraryOperationResult.Fail("蓝图库不可用。");
+        if (repository == null || capi == null) return false;
         try
         {
-            repository.DeletePath(path, recursive: true);
-            return LibraryOperationResult.Ok("已删除所选项目。");
+            repository.DeleteFile(path);
+            if (activeLibraryPath == path) ClearGhost();
+            return true;
         }
-        catch (Exception exception) { return LibraryOperationResult.Fail("删除失败：" + exception.Message); }
+        catch (Exception ex)
+        {
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.blueprint-delete-failed", ex.Message));
+            return false;
+        }
     }
 
     internal static string ExportDirectory => Path.Combine(GamePaths.DataPath, "Buildwright", "Exports");
@@ -2112,7 +2106,7 @@ public sealed class BuildwrightModSystem : ModSystem
         }
         catch (Exception exception)
         {
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("ui.library.open-exports-failed", exception.Message));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get("ui.library.open-exports-failed", exception.Message));
         }
     }
 
@@ -2157,15 +2151,16 @@ public sealed class BuildwrightModSystem : ModSystem
         catch { return code; }
     }
 
-    internal void LoadBlueprintFromLibrary(string name)
+    private string? LoadBlueprintFromLibrary(string name)
     {
-        if (capi == null || repository == null) return;
+        if (capi == null || repository == null) return null;
         try
         {
             var path = BlueprintPathForName(name);
             StartGhost(name, repository.LoadPath(path), path);
+            return path;
         }
-        catch (Exception ex) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); }
+        catch (Exception ex) { capi.ShowBuildwrightError(BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); return null; }
     }
 
     internal void LoadBlueprintFromLibraryPath(string path)
@@ -2176,7 +2171,7 @@ public sealed class BuildwrightModSystem : ModSystem
             var document = repository.LoadPath(path);
             StartGhost(document.Metadata.Name, document, path);
         }
-        catch (Exception ex) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); }
+        catch (Exception ex) { capi.ShowBuildwrightError(BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); }
     }
 
     internal void DeleteBlueprintFromLibrary(string name)
@@ -2185,9 +2180,8 @@ public sealed class BuildwrightModSystem : ModSystem
         try
         {
             repository.Delete(name, repository.Exists(name) ? BlueprintFileKind.BuildwrightZip : BlueprintFileKind.NativeJson);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-deleted", name));
         }
-        catch (Exception ex) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-delete-failed", ex.Message)); }
+        catch (Exception ex) { capi.ShowBuildwrightError(BuildwrightLang.Get("chat.blueprint-delete-failed", ex.Message)); }
     }
 
     private void AdjustLayer(int amount)
@@ -2198,7 +2192,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void ToggleHud()
     {
-        if (activeHud == null) { capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.lock-ghost-first")); return; }
+        if (activeHud == null) { capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.lock-ghost-first")); return; }
         progressHudHidden = !progressHudHidden;
         if (progressHudHidden) activeHud.TryClose(); else activeHud.TryOpen();
     }
@@ -2208,7 +2202,6 @@ public sealed class BuildwrightModSystem : ModSystem
         ClearGhost();
         selection.Clear();
         ClearHighlights();
-        capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.cancelled"));
     }
 
     private void ClearGhost()
@@ -2236,6 +2229,7 @@ public sealed class BuildwrightModSystem : ModSystem
             activeHud.Dispose();
             activeHud = null;
         }
+        if (activeRenderer != null) activeRenderer.PrepareChiselGuide = null;
         activeTracker?.Dispose();
         activeTracker = null;
         if (capi != null && tickListener != -1)

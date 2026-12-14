@@ -8,6 +8,126 @@ using Vintagestory.API.MathTools;
 using Vintagestory.API.Util;
 using Vintagestory.GameContent;
 
+static void CheckCarvingGuide()
+{
+    foreach (var face in BlockFacing.ALLFACES)
+    foreach (int size in new[] { 1, 2, 4, 8 })
+    {
+        var n = face.Normali;
+        var selection = new BlockSelection { Face = face, HitPosition = new Vec3d(.5, .5, .5) };
+        var target = new VoxelPoint(n.X > 0 ? 8 - size : 8, n.Y > 0 ? 8 - size : 8, n.Z > 0 ? 8 - size : 8);
+        float extent = size / 16f;
+        var box = new Cuboidf(0, 0, 0, extent, extent, extent);
+        Assert(ChiselBrush.Resolve($"{size}size") is { } chisel && chisel.Target(selection, null) == target
+            && chisel.Target(selection, box) == new VoxelPoint(), "Vanilla chisel must prefer actual selection boxes");
+        Assert(ChiselBrush.Resolve($"draw{size}") is { Paint: true } draw && draw.Target(selection, box) == target,
+            "QP drawing must align to the hit on the inside of each face");
+    }
+    Assert(ChiselBrush.Resolve("rotate") == null && ChiselBrush.Resolve("flip") == null
+        && ChiselBrush.Resolve("rename") == null, "Non-voxel modes must not show a brush");
+    static ChiselVoxelComparer.Snapshot Snapshot(params uint[] blocks) =>
+        ChiselVoxelComparer.CreateSnapshot(new ChiselVoxelData { BlockIds = [22, 23], VoxelCuboids = blocks });
+    uint bottom = ChiselCuboid(0, 0, 0, 16, 8, 16, 0);
+    var half = Snapshot(bottom);
+    var full = Snapshot(ChiselCuboid(0, 0, 0, 16, 16, 16, 0));
+    var cut = new ChiselGuide(half, full);
+    Assert(cut.Extra == 2048 && cut.Surface(BlockFacing.UP).Count() == 256 && !cut.Surface(BlockFacing.DOWN).Any(),
+        "A correct solid surface must occlude deeper changes");
+    foreach (var side in BlockFacing.ALLFACES)
+    for (int turn = 0; turn < 4; turn++)
+    {
+        var map = new ChiselFaceMap(cut, side, turn, null, default, 8, false);
+        var covered = new HashSet<(int, int)>();
+        for (int i = 0; i < 16; i++)
+        for (int j = 0; j < 16; j++)
+        {
+            var point = side.Axis switch
+            {
+                EnumAxis.X => new VoxelPoint(0, i, j), EnumAxis.Y => new VoxelPoint(i, 0, j), _ => new VoxelPoint(i, j, 0)
+            };
+            var (col, row) = map.Project(point);
+            Assert((uint)col < 16 && (uint)row < 16 && covered.Add((col, row)), "Every face maps to 256 distinct cells");
+            var start = new VoxelPoint(point.X / 8 * 8, point.Y / 8 * 8, point.Z / 8 * 8);
+            Assert(map.Project(start, 8) == (col / 8 * 8, row / 8 * 8), "Map cursor and suggested brush must align");
+        }
+    }
+    var blockPos = new BlockPos(10, 20, -8, 0);
+    foreach (var face in BlockFacing.ALLFACES)
+    {
+        var n = face.Normali;
+        var camera = new Vec3d(10.5 + 2 * n.X, 20.5 + 2 * n.Y, -7.5 + 2 * n.Z);
+        Assert(ChiselGuide.WorkFace(camera, blockPos, face.Opposite) == face, "Moving around a block should change the work face");
+    }
+    Assert(ChiselGuide.WorkFace(new(12.6, 22.5, -7.5), blockPos, BlockFacing.UP) == BlockFacing.UP &&
+        ChiselGuide.WorkFace(new(12.6, 22.5, -7.5), blockPos, BlockFacing.EAST) == BlockFacing.EAST &&
+        ChiselGuide.WorkFace(new(13.5, 22.5, -7.5), blockPos, BlockFacing.UP) == BlockFacing.EAST,
+        "Camera jitter near a diagonal must not switch the suggested work plane");
+    foreach (int size in new[] { 1, 2, 4, 8 })
+    foreach (bool mixedBrush in new[] { true, false })
+    {
+        var selected = BuildwrightChiselDiffRenderer.SelectionMesh(size, mixedBrush);
+        var rgb = DiffMark.Color(mixedBrush ? MarkKind.Mixed : MarkKind.Selected);
+        Assert(selected.xyz.All(v => v >= 0 && v <= size / 16f) &&
+            selected.Rgba[0] == rgb.R && selected.Rgba[1] == rgb.G && selected.Rgba[2] == rgb.B,
+            "Selection must mark the real brush size with the same color used in the legend");
+        var faces = new HashSet<int>();
+        System.Numerics.Vector3 Vertex(int i)
+        {
+            int k = selected.Indices[i] * 3;
+            return new(selected.xyz[k], selected.xyz[k + 1], selected.xyz[k + 2]);
+        }
+        for (int i = 0; i < selected.IndicesCount; i += 3)
+        {
+            var v = Vertex(i);
+            var normal = System.Numerics.Vector3.Cross(Vertex(i + 1) - v, Vertex(i + 2) - v);
+            Assert(System.Numerics.Vector3.Dot(normal, v - new System.Numerics.Vector3(size / 32f)) > 0,
+                "Each triangle of the selection must be visible from outside the brush");
+            faces.Add(Math.Sign(normal.X) + Math.Sign(normal.Y) * 2 + Math.Sign(normal.Z) * 3);
+        }
+        Assert(faces.Count == 6, "Selection highlight must cover every face");
+        selected.Dispose();
+    }
+    var fine = BuildwrightChiselDiffRenderer.SurfaceMeshes(cut, BlockFacing.UP, 1);
+    var coarse = BuildwrightChiselDiffRenderer.SurfaceMeshes(cut, BlockFacing.UP, 8);
+    Assert(fine.Faces?.IndicesCount == 256 * 6 && fine.Grid?.IndicesCount == 2 * 17 * 16 * 2
+        && coarse.Grid?.IndicesCount == 2 * 3 * 16 * 2, "Coarser brushes merge redundant grid borders");
+    var fill = new ChiselGuide(full, half);
+    Assert(fill.Surface(BlockFacing.UP).All(s => s.Point.Y == 8)
+        && fill.Stroke(new(0, 0, 0), BlockFacing.UP, new(8)) is { Kind: ChiselVoxelDiffKind.Missing, Start.Y: 8, Material: 22 },
+        "A fill must start immediately above the selected support");
+    Assert(new ChiselGuide(full, Snapshot()).Recommend(BlockFacing.UP, false) == null, "Do not suggest floating fills");
+    var mixed = new ChiselGuide(Snapshot(ChiselCuboid(0, 0, 0, 16, 12, 16, 0)), full);
+    Assert(mixed.Stroke(new(0, 8, 0), BlockFacing.UP, new(8)) is { Mixed: true }
+        && mixed.Recommend(BlockFacing.UP, false) is { Size: 4, Count: 64 }, "Do not cut into a correct layer");
+    var dye = new ChiselGuide(full, Snapshot(ChiselCuboid(0, 0, 0, 16, 16, 16, 1)));
+    Assert(dye.Material == 4096 && dye.Recommend(BlockFacing.UP, true) is { Size: 8, Count: 512, Stroke.Material: 22 }
+        && dye.Recommend(BlockFacing.UP, false) == null, "Only QP draw mode can repaint in one step");
+    foreach (bool adding in new[] { false, true })
+    {
+        var quadrants = new List<uint>();
+        for (int x = 0; x < 16; x += 8)
+        for (int z = 0; z < 16; z += 8)
+            quadrants.Add(ChiselCuboid(x, 8, z, x + 8, 16, z + 8, 0));
+        var live = adding ? new List<uint>() : quadrants.ToList();
+        for (int step = 0; step <= 4; step++)
+        {
+            var guide = new ChiselGuide(adding ? full : half, Snapshot([bottom, .. live]));
+            var suggestion = guide.Recommend(BlockFacing.UP, false);
+            if (step == 4)
+            {
+                Assert(suggestion == null && guide.Missing + guide.Extra + guide.Material == 0, "Four strokes finish half a cube");
+                break;
+            }
+            Assert(suggestion is { Size: 8, Count: 512, Stroke.Mixed: false }, "Use the largest safe aligned stroke");
+            var p = suggestion!.Value.Stroke.Start;
+            uint cuboid = ChiselCuboid(p.X, p.Y, p.Z, p.X + 8, p.Y + 8, p.Z + 8, 0);
+            Assert(quadrants.Contains(cuboid) && live.Contains(cuboid) != adding, "Each proposal should fix a new quadrant");
+            if (adding) live.Add(cuboid);
+            else live.Remove(cuboid);
+        }
+    }
+}
+
 static void Assert(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
@@ -20,6 +140,10 @@ var root = Path.Combine(Path.GetTempPath(), "buildwright-core-smoke-" + Guid.New
 Directory.CreateDirectory(root);
 try
 {
+    Assert(BuildwrightLang.BriefError("No selection.\r\nDetails") == "No selection." &&
+        BuildwrightLang.BriefError(new string('字', 40)) == new string('字', 32) + "…" &&
+        BuildwrightLang.BriefError(new string('a', 62) + "😀") == new string('a', 62) + "…",
+        "Native error hints should be short, single-line and preserve Unicode characters");
     var safeHudText = BuildwrightControlHud.ToRichText(BuildwrightControlHudLine.Normal(
         new BuildwrightControlHudSegment("<test> & \"value\"", [1, 0.5, 0, 1])));
     Assert(safeHudText == "<font color=\"#FF8000\">&lt;test&gt; &amp; &quot;value&quot;</font>",
@@ -75,6 +199,32 @@ try
     Assert(BuildwrightWorkspaceDialog.PlaceSidePanel(1280, 720, 0, [new(10, 10, 254, 254)]) ==
         BuildwrightWorkspaceDialog.PlaceSidePanel(1280, 720, 0, []), "A left-hand map should not displace tools");
 
+    var legendHud = new System.Drawing.Rectangle(1060, 355, 220, 250);
+    var nextToLegend = BuildwrightWorkspaceDialog.PlaceSidePanel(1280, 720, 0, [coords, map, legendHud]);
+    Assert(!new System.Drawing.Rectangle(nextToLegend.X, nextToLegend.Y, 320, 48 + nextToLegend.Capacity * 38)
+        .IntersectsWith(legendHud), "Keep the checklist legend visible while the workspace is open");
+
+    var wideLibrary = BuildwrightWorkspaceDialog.LibraryLayout(1920, 1080, 1590);
+    Assert(wideLibrary.X * 2 + wideLibrary.Width == 1920 && wideLibrary.Y * 2 + wideLibrary.Height == 1080 &&
+        wideLibrary.Columns == 5 && wideLibrary.Rows == 3, "Center the library on wide screens with fifteen previews");
+    foreach (var (w, h, sideX) in new[] { (1280, 720, below.X), (1280, 540, beside.X), (960, 540, 360), (800, 500, 470) })
+    {
+        var layout = BuildwrightWorkspaceDialog.LibraryLayout(w, h, sideX);
+        Assert(layout.X >= 0 && layout.X + layout.Width + 10 <= sideX && layout.Y >= 68 &&
+            layout.Y + layout.Height <= h - 164 && layout.CardWidth >= 110 && layout.CardHeight >= 72 && layout.Columns >= 1 && layout.Rows >= 1,
+            "Selection preview and gallery must stay clear of file actions, shortcuts and menu");
+    }
+
+    var scroll = new BuildwrightWorkspaceDialog.RowScroll { Offset = 20 };
+    Assert(scroll.Clamp(7, 3) == 4 && scroll.Clamp(2, 3) == 0, "Clamp scrolling after a search or viewport change");
+    for (int side = 310; side <= 1500; side += 17)
+    for (int height = 490; height < 1200; height += 13)
+    {
+        var grid = BuildwrightWorkspaceDialog.LibraryLayout(side + 330, height, side);
+        Assert(grid.GridTop + grid.Rows * grid.RowHeight <= grid.Height - 8 &&
+            grid.CardHeight + 126 <= grid.Height - 44 && grid.GridX + grid.GridWidth + 12 <= grid.Width - 24 &&
+            grid.CardHeight >= 72 && grid.CardWidth >= 110, "Library previews must fit above the folder and beside the scrollbar");
+    }
     var codec = new BlueprintCodec();
     var document = new BlueprintDocument
     {
@@ -197,6 +347,7 @@ try
             ChiselCuboid(2, 0, 0, 3, 1, 1, 0)
         }
     };
+    CheckCarvingGuide();
     var classifiedSnapshot = ChiselVoxelComparer.CreateSnapshot(classifiedExpected);
     var classifiedDiff = ChiselVoxelComparer.GetDifferences(classifiedSnapshot, classifiedActual);
     Assert(classifiedDiff.Count == 3
@@ -511,14 +662,36 @@ try
             "Exact support beam protocol must preserve placement and transform fields");
     }
 
-    var trackerType = typeof(BlueprintCodec).Assembly.GetType("Buildwright.Client.BuildwrightTracker")!;
-    var isSpecialDataWrong = trackerType.GetMethod("IsSpecialDataWrong",
-        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
-    Assert((bool)isSpecialDataWrong.Invoke(null,
-               new object[] { new DiffCell { Kind = DiffKind.Wrong, Detail = "BlockEntity data differs" } })!
-           && !(bool)isSpecialDataWrong.Invoke(null,
-               new object[] { new DiffCell { Kind = DiffKind.Wrong, ExpectedCode = "game:stone", ActualCode = "game:soil" } })!,
-        "Strict entity-data mismatches must use outlines while real block-code errors retain filled highlights");
+    Assert(DiffMark.Classify(new DiffCell { Kind = DiffKind.Wrong, Detail = "BlockEntity data differs" }, MatchingMode.Strict) == MarkKind.Data
+        && DiffMark.Classify(new DiffCell { Kind = DiffKind.Wrong, Detail = "Chisel voxel data differs" }, MatchingMode.Strict) == MarkKind.Carving
+        && DiffMark.Classify(new DiffCell { Kind = DiffKind.Wrong, ExpectedCode = "game:stone", ActualCode = "game:soil" }, MatchingMode.Strict) == MarkKind.Wrong,
+        "Block, entity and carving errors need distinct marks");
+    var facingError = new DiffCell { Kind = DiffKind.Wrong, ExpectedCode = "game:stairs-oak-east", ActualCode = "game:stairs-oak-west" };
+    Assert(DiffMark.Classify(facingError, MatchingMode.Strict) == MarkKind.Direction
+        && DiffMark.Classify(facingError, MatchingMode.Medium) != MarkKind.Direction,
+        "Only strict comparison marks orientation errors");
+    foreach (var mode in Enum.GetValues<MatchingMode>())
+    {
+        var keys = BuildwrightHud.LegendRows(mode, GhostDisplayMode.Full, true);
+        Assert(keys.Contains(MarkKind.Suggestion) && keys.Contains(MarkKind.Mixed) && keys.Contains(MarkKind.Selected)
+            && keys.Contains(MarkKind.Carving) == (mode == MatchingMode.Strict)
+            && keys.Contains(MarkKind.Direction) == (mode == MatchingMode.Strict),
+            "Carving assistance works independently of the comparison mode");
+        Assert(BuildwrightHud.LegendRows(mode, GhostDisplayMode.Missing, false)
+            .SequenceEqual([MarkKind.Missing]), "Missing filter should hide wrong-block legend entries");
+        Assert(!BuildwrightHud.LegendRows(mode, GhostDisplayMode.Wrong, false)
+            .Contains(MarkKind.Missing), "Wrong filter should hide missing-block markers");
+    }
+    foreach (var mirror in Enum.GetValues<MirrorAxis>())
+    for (int rotation = 0; rotation < 4; rotation++)
+    {
+        var clipCell = new Int3(3, 5, 7);
+        var pivot = new Int3(2, 9, 3);
+        var basePos = new Int3(88, 61, -26);
+        var mapped = BlueprintTransforms.CellToWorld(clipCell, pivot, basePos, rotation, mirror);
+        var recovered = BlueprintTransforms.WorldToCell(mapped, pivot, basePos, rotation, mirror);
+        Assert((recovered.X, recovered.Y, recovered.Z) == (3, 5, 7), "Clipping must invert all placement transforms");
+    }
 
     Assert(BuildwrightToolModes.Count == 10, "Tool mode count must include the disabled pass-through mode");
     Assert((int)BuildwrightToolMode.Rebuild == 8 && (int)BuildwrightToolMode.Disabled == 9,
@@ -589,6 +762,15 @@ try
     Assert(copiedPath.EndsWith(".vsbp", StringComparison.OrdinalIgnoreCase) && File.Exists(repository.ResolveRelativePath(copiedPath)), "Library copy failed");
     var renamedPath = repository.Rename(copiedPath, "renamed");
     Assert(renamedPath == "renamed.vsbp", "Library rename failed");
+    var savedPath = repository.SaveInFolder(codec.Read(vsbp), "bridge", "projects");
+    var versionedPath = repository.Rename(savedPath, "bridge.1.2.vsbp");
+    Assert(versionedPath == "projects/bridge.1.2.vsbp" && repository.LoadPath(versionedPath).Metadata.Name == "bridge.1.2",
+        "Rename must preserve the folder, dots in the name, and update the manifest");
+    bool conflict = false;
+    try { repository.Rename(versionedPath, "edit"); } catch (IOException) { conflict = true; }
+    Assert(conflict && File.Exists(repository.ResolveRelativePath(versionedPath)), "Rename must protect existing files");
+    repository.DeleteFile(versionedPath);
+    Assert(!File.Exists(repository.ResolveRelativePath(versionedPath)), "Delete only the requested blueprint");
     var escaped = false;
     try { repository.ResolveRelativePath("..\\outside.vsbp"); } catch (ArgumentException) { escaped = true; }
     Assert(escaped, "Repository allowed path traversal");

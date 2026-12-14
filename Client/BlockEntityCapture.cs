@@ -664,7 +664,7 @@ internal static class BlockEntityCapture
     private static uint[]? ReadUIntList(Type type, object instance, string name) => ReadUIntArray(type, instance, name);
     private static int ReadInt(Type type, object instance, string name) => ReadMember(type, instance, name) is int value ? value : 0;
 
-    private static int ReadRotation(BlockEntity entity)
+    internal static int ReadRotation(BlockEntity entity)
     {
         if (entity is BlockEntityMicroBlock && MicroBlockRotationField?.GetValue(entity) is short rotation)
             return rotation;

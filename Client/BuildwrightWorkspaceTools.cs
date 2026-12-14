@@ -23,8 +23,8 @@ internal sealed partial class BuildwrightWorkspaceDialog
         SelectionHeader();
         rows.Add((c, y) =>
         {
-            Input(c, y, 0, 258, W("blueprint-name"), blueprintName, v => blueprintName = v);
-            Icon(c, 276, y, "save", W("save"), () => owner.WorkspaceSaveBlueprint(blueprintName));
+            Input(c, y, 0, 258, W("blueprint-name"), selectionName, v => selectionName = v);
+            Icon(c, 276, y, "save", W("save"), () => SaveSelection(""));
         });
         rows.Add((c, y) =>
         {
@@ -138,7 +138,7 @@ internal sealed partial class BuildwrightWorkspaceDialog
         {
             if (offsets.Any(value => !int.TryParse(value, out _)))
             {
-                capi.ShowChatMessage(W("invalid-offset"));
+                capi.ShowBuildwrightError(W("invalid-offset"));
                 return;
             }
             int[] delta = offsets.Select(int.Parse).ToArray();

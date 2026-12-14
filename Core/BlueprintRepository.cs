@@ -34,6 +34,23 @@ public sealed class BlueprintRepository
         SavePath(Path.GetFileName(GetPath(name, kind)), document, overwrite);
     }
 
+    public string SaveInFolder(BlueprintDocument document, string name, string folder)
+    {
+        var parent = ResolveDirectory(folder, mustExist: true);
+        string safeName = SanitizeName(name);
+        var path = ToRelativePath(Path.Combine(parent, safeName + ".vsbp"));
+        document.Metadata.Name = safeName;
+        SavePath(path, document, overwrite: false);
+        return path;
+    }
+
+    public void DeleteFile(string relativePath)
+    {
+        var path = ResolveBlueprintPath(relativePath);
+        if (!File.Exists(path)) throw new FileNotFoundException("Blueprint does not exist", path);
+        File.Delete(path);
+    }
+
     public BlueprintDocument Load(string name, BlueprintFileKind kind = BlueprintFileKind.BuildwrightZip) => codec.Read(GetPath(name, kind));
 
     public void Delete(string name, BlueprintFileKind kind = BlueprintFileKind.BuildwrightZip)
@@ -166,21 +183,28 @@ public sealed class BlueprintRepository
         var source = ResolveExistingPath(relativePath);
         var parent = Path.GetDirectoryName(source)!;
         var fileExtension = File.Exists(source) ? Path.GetExtension(source) : string.Empty;
-        var leaf = fileExtension.Length == 0
-            ? SanitizeName(newName)
-            : SanitizeName(Path.GetFileNameWithoutExtension(newName)) + fileExtension;
+        newName = newName.Trim();
+        if (fileExtension.Length > 0 && newName.EndsWith(fileExtension, StringComparison.OrdinalIgnoreCase))
+            newName = newName[..^fileExtension.Length];
+        var leaf = SanitizeName(newName) + fileExtension;
         var target = Path.Combine(parent, leaf);
         if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) return ToRelativePath(source);
         if (File.Exists(target) || Directory.Exists(target)) throw new IOException("A file or folder with that name already exists.");
 
         if (File.Exists(source))
         {
-            var document = codec.Read(source);
-            document.Metadata.Name = Path.GetFileNameWithoutExtension(leaf);
-            codec.Write(target, document, overwrite: false);
-            File.Delete(source);
             var backup = source + ".bak";
-            if (File.Exists(backup)) File.Move(backup, target + ".bak", true);
+            if (File.Exists(target + ".bak")) throw new IOException("A backup with that name already exists.");
+            if (fileExtension.Equals(".json", StringComparison.OrdinalIgnoreCase))
+                File.Move(source, target);
+            else
+            {
+                var document = codec.Read(source);
+                document.Metadata.Name = Path.GetFileNameWithoutExtension(leaf);
+                codec.Write(target, document, overwrite: false);
+                File.Delete(source);
+            }
+            if (File.Exists(backup)) File.Move(backup, target + ".bak");
         }
         else Directory.Move(source, target);
         return ToRelativePath(target);

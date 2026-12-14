@@ -218,14 +218,12 @@ internal sealed class WorldOperationService
             completionCallbacks.Remove(response.RequestId, out var completed);
             if (!response.Success)
             {
-                capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.server-operation-failed", response.Error));
+                capi.ShowBuildwrightError(BuildwrightLang.Get("chat.server-operation-failed", response.Error));
                 completed?.Invoke(false);
                 return;
             }
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.server-operation-result", response.Placed, response.Cleared));
             if (response.UnknownBlocks.Count > 0)
-                capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.unknown-blocks",
-                    string.Join(", ", response.UnknownBlocks.Distinct(StringComparer.OrdinalIgnoreCase).Take(12))));
+                capi.ShowBuildwrightError(BuildwrightLang.Get("chat.skipped-unknown"));
             completed?.Invoke(true);
         }, "buildwright-world-operation-response");
     }
@@ -246,15 +244,12 @@ internal sealed class WorldOperationService
             completionCallbacks.Remove(response.RequestId, out var completed);
             if (!response.Success)
             {
-                capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.server-operation-failed", response.Error));
+                capi.ShowBuildwrightError(BuildwrightLang.Get("chat.server-operation-failed", response.Error));
                 completed?.Invoke(false);
                 return;
             }
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.exact-beam-result",
-                response.ExactBeamHosts, response.ExactBeams, response.Placed, response.Cleared));
             if (response.UnknownBlocks.Count > 0)
-                capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.unknown-blocks",
-                    string.Join(", ", response.UnknownBlocks.Distinct(StringComparer.OrdinalIgnoreCase).Take(12))));
+                capi.ShowBuildwrightError(BuildwrightLang.Get("chat.skipped-unknown"));
             completed?.Invoke(true);
         }, "buildwright-exact-support-beam-response");
     }

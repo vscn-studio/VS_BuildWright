@@ -81,6 +81,11 @@ public sealed class DiffEngine : IDiffEngine
         return (dash > 0 ? path[..dash] : path).ToLowerInvariant();
     }
 
+    internal static bool OnlyDirectionDiffers(string expected, string actual) =>
+        !expected.Equals(actual, StringComparison.OrdinalIgnoreCase)
+        && expected.Split(':')[0].Equals(actual.Split(':')[0], StringComparison.OrdinalIgnoreCase)
+        && MaterialFamily(expected) == MaterialFamily(actual);
+
     private static string MaterialFamily(string code)
     {
         var path = code.Split(':').Last().ToLowerInvariant();

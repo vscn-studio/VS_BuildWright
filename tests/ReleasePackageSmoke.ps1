@@ -42,7 +42,8 @@ function Test-Package([string]$modid, [string]$assembly, [string]$side, [hashtab
             $keyDifference = @(Compare-Object @($en.Keys | Sort-Object) @($zh.Keys | Sort-Object))
             Assert-Check ($keyDifference.Count -eq 0) 'Client language key sets differ'
             foreach ($language in @($en, $zh)) {
-                Assert-Check (-not @($language.Keys | Where-Object { $_ -match 'website|ui\.schematics\.' }).Count) 'Removed website keys remain in the package'
+                Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.workbench.dock.community'])) 'Community browser menu is missing'
+                Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.community.save'])) 'Community import button is missing'
                 Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.model.material-rights'])) 'Model material-rights notice is missing'
             }
         }

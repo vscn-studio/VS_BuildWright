@@ -4,9 +4,9 @@ using Vintagestory.API.Client;
 
 namespace Buildwright.Client;
 
-internal enum BuildwrightWorkspacePage { Selection, Library, Blueprints, Projection, Build, Materials, Differences, Region }
+internal enum BuildwrightWorkspacePage { Selection, Library, Blueprints, Projection, Build, Materials, Differences, Region, Community }
 
-/// <summary>One dialog with three independent hit areas. Rebuild between input events, never inside a button callback.</summary>
+/// <summary>One dialog with independent panels. Rebuild between input events, never inside a button callback.</summary>
 internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
 {
     private readonly BuildwrightModSystem owner;
@@ -29,6 +29,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     [
         (BuildwrightWorkspacePage.Selection, "expand", "dock.selection", null),
         (BuildwrightWorkspacePage.Library, "bookshelf", "dock.library", "library-open"),
+        (BuildwrightWorkspacePage.Community, "wireframe-globe", "dock.community", null),
         (BuildwrightWorkspacePage.Blueprints, "blueprint", "blueprints-title", null),
         (BuildwrightWorkspacePage.Projection, "cube", "dock.projection", "projection-tool"),
         (BuildwrightWorkspacePage.Build, "claw-hammer", "dock.build", null),
@@ -48,8 +49,9 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     {
         if (Confirming) return;
         if (page == BuildwrightWorkspacePage.Region && !owner.IsCreativeMode) page = BuildwrightWorkspacePage.Selection;
+        if (page != BuildwrightWorkspacePage.Community) CloseCommunity();
         Page = page;
-        sectionIndex = 0;
+        sectionIndex = fileScroll.Offset = 0;
         SetPlayerControl(false);
         dirty = true;
         if (!IsOpened()) TryOpen();
@@ -75,12 +77,30 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     public override EnumDialogType DialogType => playerControl ? EnumDialogType.HUD : EnumDialogType.Dialog;
     public override bool Focusable => !playerControl;
     public override bool PrefersUngrabbedMouse => !playerControl;
-    public override bool CaptureAllInputs() => !playerControl && (Confirming || SingleComposer?.CurrentTabIndexElement is GuiElementTextInput);
+    private bool EditingText => SingleComposer?.CurrentTabIndexElement is GuiElementTextInput
+        || Composers["library"]?.CurrentTabIndexElement is GuiElementTextInput;
+    public override bool CaptureAllInputs() => !playerControl && (Confirming || EditingText);
+    public override void OnMouseDown(MouseEvent args)
+    {
+        // A handled click stops dispatch to the remaining composers.
+        if (Composers["library"] is { } library)
+        {
+            if (!library.Bounds.PointInside(args.X, args.Y)) library.UnfocusOwnElements();
+            else SingleComposer?.UnfocusOwnElements();
+        }
+        base.OnMouseDown(args);
+    }
     public override bool CaptureRawMouse() => Confirming;
     public override bool ShouldReceiveMouseEvents() => !playerControl && base.ShouldReceiveMouseEvents();
 
     public override void OnKeyDown(KeyEvent args)
     {
+        if (Page == BuildwrightWorkspacePage.Community && EditingText && args.KeyCode == (int)Vintagestory.API.Common.GlKeys.Enter)
+        {
+            FindCommunity(1, communityQuery);
+            args.Handled = true;
+            return;
+        }
         if (!CaptureAllInputs())
         {
             foreach (var key in new[] { "library", "player-control" })
@@ -108,6 +128,9 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
         playerControl = closeAfterConfirm = false;
         pending = null;
         UnfocusElements();
+        CloseCommunity();
+        ClearLibrary();
+        fileScroll.Bar = null;
         base.OnGuiClosed();
     }
 
@@ -120,7 +143,8 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
             if (!owner.IsCreativeMode && Page == BuildwrightWorkspacePage.Region) ShowPage(BuildwrightWorkspacePage.Selection);
             dirty = true;
         }
-        if (Confirming || SingleComposer?.CurrentTabIndexElement is GuiElementTextInput) return;
+        if (Confirming || EditingText) return;
+        if (Page == BuildwrightWorkspacePage.Library && selectionOrigin != owner.SelectionOrigin) dirty = true;
         var next = owner.GetWorkspaceState();
         dirty |= state.HasSelection != next.HasSelection || state.Dimensions.X != next.Dimensions.X
             || state.Dimensions.Y != next.Dimensions.Y || state.Dimensions.Z != next.Dimensions.Z
@@ -137,15 +161,18 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
 
     public override void OnRenderGUI(float deltaTime)
     {
+        if (Page == BuildwrightWorkspacePage.Community && !EditingText) PollCommunity();
         var layout = GetSideLayout();
         if (dirty || viewport != Viewport || sideLayout != layout) Compose(layout);
+        allowPreviewLoad = true;
         base.OnRenderGUI(deltaTime);
     }
 
     private (int X, int Y, int Capacity) GetSideLayout()
     {
         var (width, height, scale) = Viewport;
-        Span<Rectangle> obstacles = stackalloc Rectangle[2];
+        Span<Rectangle> obstacles = stackalloc Rectangle[3];
+        var legend = owner.LegendBounds;
         int count = 0;
         foreach (var gui in capi.Gui.OpenedGuis)
         {
@@ -154,10 +181,23 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
             var b = composer.Bounds;
             obstacles[count++] = Rectangle.FromLTRB((int)Math.Floor(b.renderX / scale), (int)Math.Floor(b.renderY / scale),
                 (int)Math.Ceiling((b.renderX + b.OuterWidth) / scale), (int)Math.Ceiling((b.renderY + b.OuterHeight) / scale));
-            if (count == obstacles.Length) break;
+            if (count == 2) break;
         }
-        return PlaceSidePanel((int)(width / scale), (int)(height / scale),
-            (int)Math.Ceiling(GuiStyle.RightDialogMargin / scale), obstacles[..count]);
+        int w = (int)(width / scale), h = (int)(height / scale);
+        int margin = (int)Math.Ceiling(GuiStyle.RightDialogMargin / scale);
+        if (!legend.IsEmpty) obstacles[count++] = legend;
+        var layout = PlaceSidePanel(w, h, margin, obstacles[..count]);
+        if (Page == BuildwrightWorkspacePage.Library && layout.X < 310)
+        {
+            // If moving beside the map would cover the library, use a shorter file panel below it.
+            int x = Math.Max(0, w - margin - Width - 34);
+            int y = 68;
+            foreach (var hud in obstacles[..count])
+                if (hud.Right > x && hud.Bottom + 10 + 48 + 3 * Step <= h - 8) y = Math.Max(y, hud.Bottom + 10);
+            int bottom = legend.IsEmpty ? h - 8 : legend.Top - 10;
+            return (x, y, Math.Max(3, (bottom - 48 - y) / Step));
+        }
+        return layout;
     }
 
     internal static (int X, int Y, int Capacity) PlaceSidePanel(int width, int height, int margin, ReadOnlySpan<Rectangle> obstacles)
@@ -196,38 +236,19 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
         viewport = Viewport;
         state = owner.GetWorkspaceState();
         creative = owner.IsCreativeMode;
+        if (Page == BuildwrightWorkspacePage.Community && !Confirming)
+        {
+            if (Composers["library"] != null) ClearLibrary();
+        }
+        else if (Page != BuildwrightWorkspacePage.Library || Confirming) ClearLibrary();
+        bool files = !Confirming && Page is BuildwrightWorkspacePage.Library or BuildwrightWorkspacePage.Blueprints;
+        if (!files || resized) fileScroll.Bar = null;
         if (resized || Confirming) ClearComposers();
         else SingleComposer?.Dispose();
         rows.Clear();
         restoreInputs.Clear();
-        int capacity = layout.Capacity;
-        if (Confirming) ConfirmationRows();
-        else
-        {
-            switch (Page)
-            {
-                case BuildwrightWorkspacePage.Selection: SelectionRows(); break;
-                case BuildwrightWorkspacePage.Library: LibraryRows(capacity); break;
-                case BuildwrightWorkspacePage.Blueprints: FileRows(); break;
-                case BuildwrightWorkspacePage.Projection: ProjectionRows(); break;
-                case BuildwrightWorkspacePage.Build: BuildRows(); break;
-                case BuildwrightWorkspacePage.Materials: MaterialRows(capacity); break;
-                case BuildwrightWorkspacePage.Differences: DiffRows(capacity); break;
-                case BuildwrightWorkspacePage.Region: RegionRows(); break;
-            }
-        }
-        int pageSize = rows.Count > capacity ? capacity - 1 : capacity;
-        int pages = Math.Max(1, (rows.Count + pageSize - 1) / pageSize);
-        if (!Confirming) sectionIndex = Math.Clamp(sectionIndex, 0, pages - 1);
-        int index = Confirming ? 0 : sectionIndex;
-        var visible = rows.Skip(index * pageSize).Take(pageSize).ToList();
-        if (pages > 1) visible.Add((c, y) => Pager(c, y, index, pages, i => sectionIndex = i));
-        // RightTop is reserved for the HUD stack. Coordinates follow the first panel in that area.
-        var side = Panel("tools", EnumDialogArea.None, layout.X, layout.Y, Width + 24, 48 + Step * visible.Count);
-        string title = Confirming ? L("ui.library.confirm") : W(Menu.First(m => m.Page == Page).Title);
-        side.AddStaticText(title, BuildwrightUiStyle.SectionFont(), ElementBounds.Fixed(12, 9, Width, 28));
-        for (int i = 0; i < visible.Count; i++) visible[i](side, 40 + i * Step);
-        SingleComposer = side.Compose(false);
+        if (!Confirming && Page == BuildwrightWorkspacePage.Community) ComposeCommunity();
+        else ComposeTools(layout, files);
         foreach (var restore in restoreInputs) restore();
         restoreInputs.Clear();
         if (Confirming) return;
@@ -243,6 +264,46 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
             shortcutState = (playerControl, state.GhostLocked, state.Mirror);
             ComposeShortcuts();
         }
+    }
+
+    private void ComposeTools((int X, int Y, int Capacity) layout, bool files)
+    {
+        int capacity = layout.Capacity;
+        if (Confirming) ConfirmationRows();
+        else
+        {
+            switch (Page)
+            {
+                case BuildwrightWorkspacePage.Selection: SelectionRows(); break;
+                case BuildwrightWorkspacePage.Library: ComposeLibrary(layout.X); FileRows(); break;
+                case BuildwrightWorkspacePage.Blueprints: FileRows(); break;
+                case BuildwrightWorkspacePage.Projection: ProjectionRows(); break;
+                case BuildwrightWorkspacePage.Build: BuildRows(); break;
+                case BuildwrightWorkspacePage.Materials: MaterialRows(capacity); break;
+                case BuildwrightWorkspacePage.Differences: DiffRows(capacity); break;
+                case BuildwrightWorkspacePage.Region: RegionRows(); break;
+            }
+        }
+        int pageSize = !files && rows.Count > capacity ? capacity - 1 : capacity;
+        int pages = Math.Max(1, (rows.Count + pageSize - 1) / pageSize);
+        if (!Confirming) sectionIndex = Math.Clamp(sectionIndex, 0, pages - 1);
+        int index = Confirming ? 0 : sectionIndex;
+        int first = files ? fileScroll.Clamp(rows.Count, capacity) : index * pageSize;
+        var visible = rows.Skip(first).Take(pageSize).ToList();
+        if (!files && pages > 1) visible.Add((c, y) => Pager(c, y, index, pages, i => sectionIndex = i));
+        // RightTop is reserved for the HUD stack. Coordinates follow the first panel in that area.
+        var side = Panel("tools", EnumDialogArea.None, layout.X, layout.Y, Width + 24, 48 + Step * visible.Count);
+        var sidePage = Page == BuildwrightWorkspacePage.Library ? BuildwrightWorkspacePage.Blueprints : Page;
+        string title = Confirming ? L("ui.library.confirm") : W(Menu.First(m => m.Page == sidePage).Title);
+        int titleWidth = state.HasTracker && !Confirming ? 184 : Width;
+        side.AddStaticText(Fit(title, BuildwrightUiStyle.SectionFont(), titleWidth), BuildwrightUiStyle.SectionFont(),
+            ElementBounds.Fixed(12, 9, titleWidth, 28));
+        if (state.HasTracker && !Confirming)
+            side.AddStaticText(W("matching." + state.MatchingMode.ToString().ToLowerInvariant()),
+                BuildwrightUiStyle.DetailFont(), EnumTextOrientation.Right, ElementBounds.Fixed(198, 12, 108, 23));
+        for (int i = 0; i < visible.Count; i++) visible[i](side, 40 + i * Step);
+        if (files) AddRowScroll(side, fileScroll, rows.Count, capacity, Width - 1, 40, Step);
+        SingleComposer = side.Compose(false);
     }
 
     private GuiComposer Panel(string name, EnumDialogArea area, int x, int y, int width, int height) =>
@@ -297,6 +358,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
 
     private static void Hint(GuiComposer c, ElementBounds bounds, string text)
     {
+        if (string.IsNullOrWhiteSpace(text)) return;
         string key = $"hint-{bounds.fixedX}-{bounds.fixedY}";
         c.AddHoverText(text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;"),
             CairoFont.WhiteSmallText(), 300, bounds.FlatCopy(), key);
@@ -333,8 +395,9 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     private static void Label(GuiComposer c, int y, string value, int x = 0, int width = Width, string? tip = null)
     {
         var font = BuildwrightUiStyle.BodyFont();
-        c.AddStaticText(Fit(value, font, width), font, Box(x, y + 5, width));
-        Hint(c, Box(x, y, width), tip ?? value);
+        string label = Fit(value, font, width);
+        c.AddStaticText(label, font, Box(x, y + 5, width));
+        if (label != value || (tip != null && tip != value)) Hint(c, Box(x, y, width), tip ?? value);
     }
 
     private void Button(GuiComposer c, int y, int x, int width, string text, Action action, string? hint = null, bool active = false)
@@ -348,7 +411,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
             c.GetToggleButton(key).SetValue(true);
         }
         else c.AddSmallButton(label, () => { action(); dirty = true; return true; }, bounds);
-        Hint(c, bounds, hint ?? text);
+        if (label != text || (hint != null && hint != text)) Hint(c, bounds, hint ?? text);
     }
 
     private void Input(GuiComposer c, int y, int x, int width, string label, string value, Action<string> change, string? hint = null)
@@ -362,7 +425,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
             input.SetPlaceHolderText(label);
             if (value.Length > 0) input.SetValue(value);
         });
-        Hint(c, bounds, hint ?? label);
+        if (hint != null && hint != label) Hint(c, bounds, hint);
     }
 
     private void Line(string text, string? hint = null) => rows.Add((c, y) => Label(c, y, text, tip: hint));
@@ -414,10 +477,10 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
         {
             var bounds = ElementBounds.Fixed(12, y, Width, 72);
             c.AddStaticText(question, CairoFont.WhiteSmallText(), bounds);
-            Hint(c, bounds, question);
+            if (question.Length > 56) Hint(c, bounds, question);
         });
         rows.Add((_, _) => { });
-        Pair(W("cancel"), () => FinishConfirmation(false), L("ui.library.confirm"), () => FinishConfirmation(true), null, question);
+        Pair(W("cancel"), () => FinishConfirmation(false), L("ui.library.confirm"), () => FinishConfirmation(true));
     }
 }
 

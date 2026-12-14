@@ -28,7 +28,7 @@ internal static class BlueprintBbmodelExport
         JArray Children(Guid? parent) => parent.HasValue ? (JArray)groups[parent.Value]["children"]! : outliner;
         foreach (var group in session.Groups.Values) Children(group.Parent).Add(groups[group.Id]);
         using var textures = new AtlasPatches();
-        var schematic = BlueprintEditorPreview.MeshSchematic(document);
+        var schematic = BlueprintPreviewRenderer.MeshSchematic(document);
         foreach (var packed in schematic.DecorIndices.Distinct())
             issue(session.Stable(BlueprintCell.From(BlueprintEditor.Unpack(packed))),BuildwrightLang.Get("ui.editor.decor-export"));
         BuildwrightGhostMesh.VisitEditorCells(api, schematic, document, (packed, id, mesh) =>

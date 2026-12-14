@@ -28,6 +28,12 @@ public static class BlueprintTransforms
         return new Int3(origin.X + rx, origin.Y + y, origin.Z + rz);
     }
 
+    public static Int3 WorldToCell(Int3 world, Int3 anchorOffset, Int3 origin, int rotationQuarterTurns, MirrorAxis mirror)
+    {
+        var offset = CellToWorld(world, origin, new Int3(), -rotationQuarterTurns, MirrorAxis.None);
+        return CellToWorld(offset, new Int3(), anchorOffset, 0, mirror);
+    }
+
     public static Int3 TransformDimensions(Int3 dimensions, int rotationQuarterTurns)
     {
         return ((rotationQuarterTurns % 4) + 4) % 2 == 0

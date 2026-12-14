@@ -12,7 +12,7 @@ internal static class BlueprintPreviewExport
 {
     internal static string Export(ICoreClientAPI api, string directory, BlueprintDocument source)
     {
-        var schematic = BlueprintEditorPreview.MeshSchematic(source);
+        var schematic = BlueprintPreviewRenderer.MeshSchematic(source);
         using var textures = new AtlasRegionReader();
         var mesh = new BlueprintPreviewMesh(textures.Size);
         int missingMeshes = 0;
