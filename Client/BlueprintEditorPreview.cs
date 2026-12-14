@@ -50,11 +50,9 @@ internal sealed class BlueprintEditorPreview : IDisposable
 
     public void Render(ICoreClientAPI api, BlueprintBlockEditSession session, Vector2 viewSize)
     {
-        // Keep screen/picking coordinates in ImGui units even on a scaled framebuffer.
         viewSize = Vector2.Max(Vector2.One, viewSize);
-        var density = ImGuiNET.ImGui.GetIO().DisplayFramebufferScale;
-        int w = Math.Clamp((int)MathF.Round(viewSize.X * density.X), 1, 4096);
-        int h = Math.Clamp((int)MathF.Round(viewSize.Y * density.Y), 1, 4096);
+        int w = Math.Clamp((int)MathF.Round(viewSize.X), 1, 4096);
+        int h = Math.Clamp((int)MathF.Round(viewSize.Y), 1, 4096);
         if (revision == session.Revision && size == viewSize && width == w && height == h && !dirty) return;
         using var state = new PreviewGlState();
         EnsureProgram();

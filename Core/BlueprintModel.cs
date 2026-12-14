@@ -66,6 +66,7 @@ public sealed class BlueprintMetadata
     [JsonProperty("anchorOffset")] public Int3 AnchorOffset { get; set; } = new();
     [JsonProperty("anchorFace", NullValueHandling = NullValueHandling.Ignore)] public string? AnchorFace { get; set; }
     [JsonProperty("dependencies")] public List<string> Dependencies { get; set; } = new();
+    [JsonProperty("dependencyVersions", NullValueHandling = NullValueHandling.Ignore)] public Dictionary<string, string>? DependencyVersions { get; set; }
     [JsonProperty("capabilities")] public List<string> Capabilities { get; set; } = new();
     [JsonProperty("blockCount")] public int BlockCount { get; set; }
     [JsonProperty("materialCount")] public int MaterialCount { get; set; }

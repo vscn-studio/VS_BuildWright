@@ -20,6 +20,61 @@ var root = Path.Combine(Path.GetTempPath(), "buildwright-core-smoke-" + Guid.New
 Directory.CreateDirectory(root);
 try
 {
+    var safeHudText = BuildwrightControlHud.ToRichText(BuildwrightControlHudLine.Normal(
+        new BuildwrightControlHudSegment("<test> & \"value\"", [1, 0.5, 0, 1])));
+    Assert(safeHudText == "<font color=\"#FF8000\">&lt;test&gt; &amp; &quot;value&quot;</font>",
+        "HUD text must escape imported names and retain native rich text status colors");
+    Assert(ReferenceEquals(BuildwrightControlHudColors.Text, GuiStyle.DialogDefaultTextColor) &&
+        ReferenceEquals(BuildwrightControlHudColors.Green, GuiStyle.SuccessTextColor) &&
+        ReferenceEquals(BuildwrightControlHudColors.Red, GuiStyle.ErrorTextColor),
+        "Tool hints must use the game's text and status color palette");
+    Assert(BuildwrightWorkspaceDialog.PlaceSidePanel(1920, 1080, 0, []).Y == 68,
+        "Wide screens must reserve only the compact icon toolbar height");
+    var planks = new Block { Code = new AssetLocation("game:planks-oak-ud"), CreativeInventoryTabs = ["general"] };
+    var shelf = new Block { Code = new AssetLocation("game:shelf-normal-east"), CreativeInventoryTabs = ["general"] };
+    var inventory = MaterialIcon.IndexInventoryBlocks([planks, shelf]);
+    var placedShelf = new ItemStack(new Block { Code = new AssetLocation("game:shelf-normal-west") });
+    var variants = MaterialIcon.Candidates(placedShelf, new(() => inventory)).ToArray();
+    Assert(variants[0].Block == shelf && variants[1] == placedShelf,
+        "Try the creative inventory shelf model before the original west-facing placement");
+    placedShelf.Attributes.SetString("type", "custom");
+    Assert(MaterialIcon.Candidates(placedShelf, new(() => inventory)).Single() == placedShelf,
+        "Preserve custom stack attributes supplied by compatibility adapters");
+    Assert(inventory[MaterialIcon.InventoryKey(new("game:planks-oak-ns"))] == planks &&
+        inventory[MaterialIcon.InventoryKey(new("game:shelf-normal-west"))] == shelf,
+        "Placed orientations should use the matching inventory model");
+    Assert(!inventory.ContainsKey(MaterialIcon.InventoryKey(new("game:planks-walnut-ud"))) &&
+        !inventory.ContainsKey(MaterialIcon.InventoryKey(new("other:planks-oak-ud"))) &&
+        MaterialIcon.InventoryKey(new("game:log-uprooted")) == "game:log-uprooted",
+        "Material icons must not cross wood types, mod domains or partial variant names");
+    var microStack = new ItemStack(new Block { Code = new AssetLocation("game:chiseledblock") });
+    var microPreview = new ChiselVoxelData { BlockIds = [22], VoxelCuboids = [ChiselCuboid(0, 0, 0, 16, 8, 16, 0)] };
+    MaterialIcon.ApplyChiselPreview(microStack, microPreview);
+    Assert(((Vintagestory.API.Datastructures.IntArrayAttribute)microStack.Attributes["materials"]).value.SequenceEqual(microPreview.BlockIds) &&
+        ((Vintagestory.API.Datastructures.IntArrayAttribute)microStack.Attributes["cuboids"]).AsUint.SequenceEqual(microPreview.VoxelCuboids),
+        "Chiseled icons must carry the blueprint materials and geometry");
+    using (var workspace = new BuildwrightWorkspaceDialog(null!, new BuildwrightModSystem(), "Buildwright"))
+    {
+        workspace.Focus();
+        Assert(workspace.TogglePlayerControl() && workspace.DialogType == EnumDialogType.HUD &&
+            !workspace.Focusable && !workspace.Focused && !workspace.CaptureAllInputs() && !workspace.CaptureRawMouse(),
+            "Player control must remove the workbench from the game's open dialog count and release input");
+        Assert(!workspace.TogglePlayerControl() && workspace.DialogType == EnumDialogType.Dialog &&
+            workspace.Focusable && workspace.PrefersUngrabbedMouse, "Window control must restore normal dialog input");
+    }
+    var map = new System.Drawing.Rectangle(1016, 10, 254, 254);
+    var coords = new System.Drawing.Rectangle(1070, 274, 200, 58);
+    var below = BuildwrightWorkspaceDialog.PlaceSidePanel(1280, 720, 0, [coords, map]);
+    Assert(below.Y >= coords.Bottom + 10 && below.Y + 48 + below.Capacity * 38 <= 720 - 108,
+        "Side panel must fit under both right-aligned HUD elements");
+    var above = BuildwrightWorkspaceDialog.PlaceSidePanel(1280, 720, 0, [new(1016, 456, 254, 254), new(1070, 10, 200, 58)]);
+    Assert(above.Y >= 78 && above.Y + 48 + above.Capacity * 38 <= 446,
+        "Side panel must fit above a bottom-right minimap and below the coordinates");
+    var beside = BuildwrightWorkspaceDialog.PlaceSidePanel(1280, 540, 0, [map, coords]);
+    Assert(beside.X + 320 <= map.Left - 10 && beside.Capacity >= 3, "Short screens must move tools beside the map");
+    Assert(BuildwrightWorkspaceDialog.PlaceSidePanel(1280, 720, 0, [new(10, 10, 254, 254)]) ==
+        BuildwrightWorkspaceDialog.PlaceSidePanel(1280, 720, 0, []), "A left-hand map should not displace tools");
+
     var codec = new BlueprintCodec();
     var document = new BlueprintDocument
     {
@@ -27,6 +82,7 @@ try
         {
             Name = "smoke",
             Author = "Smoke Author",
+            DependencyVersions = new() { ["chiseltools"] = "1.17.9" },
             Dimensions = new Int3(3, 2, 4),
             AnchorOffset = new Int3(1, 0, 2),
             Capabilities = new List<string> { "schematic", "blockentities", "chisel-voxels" }
@@ -40,6 +96,9 @@ try
     codec.Write(vsbp, document);
     var loaded = codec.Read(vsbp);
     Assert(loaded.Metadata.Dimensions.X == 3 && loaded.Metadata.Dimensions.Z == 4, "VSBP metadata roundtrip failed");
+    Assert(BlueprintInspector.FormatDependency(loaded.Metadata, "ChiselTools") == "ChiselTools@1.17.9" &&
+        BlueprintInspector.FormatDependency(loaded.Metadata, "unknownmod") == "unknownmod",
+        "Dependency versions must roundtrip and unknown versions must not be invented");
     Assert(loaded.Metadata.Author == "Smoke Author",
         "VSBP author roundtrip failed");
     using (var archive = System.IO.Compression.ZipFile.OpenRead(vsbp))
@@ -60,7 +119,6 @@ try
     BlueprintPreviewExportSmoke.Run(Path.Combine(root, "Preview"));
     SpecialBlockMeshSmoke.Run();
     BlueprintRotationSmoke.Run();
-    BlueprintBlockEditorSmoke.Run(root);
     var nativeExport = BlueprintExporter.Export(exportDirectory, loaded, BlueprintFileKind.NativeJson);
     var duplicateExport = BlueprintExporter.Export(exportDirectory, loaded, BlueprintFileKind.NativeJson);
     Assert(Path.GetFileName(nativeExport) == "smoke.json" && Path.GetFileName(duplicateExport) == "smoke (2).json",

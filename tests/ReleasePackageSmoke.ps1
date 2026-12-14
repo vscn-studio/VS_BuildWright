@@ -36,7 +36,7 @@ function Test-Package([string]$modid, [string]$assembly, [string]$side, [hashtab
         $expectedAssemblyVersion = ($Version -split '-', 2)[0] + '.0'
         Assert-Check ($assemblyVersion -ceq $expectedAssemblyVersion) "$modid assembly version is $assemblyVersion"
         if ($side -eq 'Client') {
-            Assert-Check ($manifest.dependencies.vsimgui -ceq '1.2.7') 'Client must require VSImGui 1.2.7'
+            Assert-Check ($manifest.dependencies.PSObject.Properties.Name -notcontains 'vsimgui') 'Client package must not require VSImGui'
             $en = Read-ZipText $zip 'assets/buildwright/lang/en.json' | ConvertFrom-Json -AsHashtable
             $zh = Read-ZipText $zip 'assets/buildwright/lang/zh-cn.json' | ConvertFrom-Json -AsHashtable
             $keyDifference = @(Compare-Object @($en.Keys | Sort-Object) @($zh.Keys | Sort-Object))
@@ -50,7 +50,7 @@ function Test-Package([string]$modid, [string]$assembly, [string]$side, [hashtab
     } finally { $zip.Dispose() }
 }
 
-Test-Package 'buildwright' 'Buildwright.dll' 'Client' @{
+$clientFiles = @{
     'Buildwright.dll' = 'bin/Release/Mods/buildwright/Buildwright.dll'
     'modinfo.json' = 'modinfo.json'
     'modicon.png' = 'modicon.png'
@@ -61,6 +61,15 @@ Test-Package 'buildwright' 'Buildwright.dll' 'Client' @{
     'assets/buildwright/lang/en.json' = 'assets/buildwright/lang/en.json'
     'assets/buildwright/lang/zh-cn.json' = 'assets/buildwright/lang/zh-cn.json'
 }
+$icons = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'assets/buildwright/textures/icons') -Filter '*.svg' -File
+Assert-Check ($icons.Count -gt 0) 'Workbench icons are missing'
+foreach ($icon in $icons) {
+    $path = "assets/buildwright/textures/icons/$($icon.Name)"
+    $clientFiles[$path] = $path
+    $svg = [xml](Get-Content -LiteralPath $icon.FullName -Raw)
+    Assert-Check ($svg.svg.viewBox -eq '0 0 512 512') "Invalid workbench icon $path"
+}
+Test-Package 'buildwright' 'Buildwright.dll' 'Client' $clientFiles
 Test-Package 'buildwrightserver' 'BuildwrightServer.dll' 'Server' @{
     'BuildwrightServer.dll' = 'bin/Release/Mods/buildwrightserver/BuildwrightServer.dll'
     'modinfo.json' = 'BuildwrightServer/modinfo.json'

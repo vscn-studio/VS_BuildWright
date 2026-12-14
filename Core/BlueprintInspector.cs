@@ -19,6 +19,13 @@ public sealed class BlueprintInspection
 
 public static class BlueprintInspector
 {
+    public static string FormatDependency(BlueprintMetadata metadata, string id)
+    {
+        var version = metadata.DependencyVersions?.FirstOrDefault(pair =>
+            string.Equals(pair.Key, id, StringComparison.OrdinalIgnoreCase)).Value;
+        return string.IsNullOrWhiteSpace(version) ? id : $"{id}@{version}";
+    }
+
     public static BlueprintInspection Inspect(BlueprintDocument document, IWorldAccessor world, MatchingMode mode)
     {
         var unknown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

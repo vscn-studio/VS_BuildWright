@@ -1,23 +1,15 @@
-using Cairo;
 using Vintagestory.API.Client;
 
 namespace Buildwright.Client;
 
-/// <summary>
-/// Edge-pinned tool status display. It uses custom drawing so important state
-/// can remain readable through deliberate red, green, and blue text accents.
-/// </summary>
+/// <summary>Tool help using the same overlay and rich text controls as the tutorial HUD.</summary>
 internal sealed class BuildwrightControlHud : HudElement
 {
     private const string ComposerKey = "buildwright-control-hud";
-    private const int MaxWidth = 900;
-    private const int HorizontalPadding = 20;
-    private const int VerticalPadding = 8;
-
+    private const int Padding = 6, LineGap = 3, MaxWidth = 560;
     private readonly Func<BuildwrightControlHudSnapshot> snapshotProvider;
-    private BuildwrightControlHudSnapshot snapshot = new(Array.Empty<BuildwrightControlHudLine>());
-    private int width;
-    private int height;
+    private string[] renderedLines = [];
+    private (int Width, int Height, double Scale) viewport;
 
     public override double DrawOrder => 0.19;
     public override bool Focusable => false;
@@ -26,128 +18,63 @@ internal sealed class BuildwrightControlHud : HudElement
     public BuildwrightControlHud(ICoreClientAPI capi, Func<BuildwrightControlHudSnapshot> snapshotProvider) : base(capi)
     {
         this.snapshotProvider = snapshotProvider;
-        snapshot = snapshotProvider();
-        Compose();
         Refresh();
     }
 
-    internal double ReservedHeight => height;
-    internal double ReservedWidth => width;
-
     public void Refresh()
     {
-        snapshot = snapshotProvider();
-        var nextWidth = CalculateWidth(snapshot);
-        var nextHeight = CalculateHeight(snapshot);
-        if (nextWidth != width || nextHeight != height)
-        {
-            Compose();
-            return;
-        }
-        Composers[ComposerKey]?.GetCustomDraw("controls")?.Redraw();
+        var snapshot = snapshotProvider();
+        var nextViewport = (capi.Render.FrameWidth, capi.Render.FrameHeight, GuiElement.scaled(1));
+        var lines = snapshot.Lines.Select(ToRichText).ToArray();
+        if (viewport == nextViewport && renderedLines.SequenceEqual(lines)) return;
+        viewport = nextViewport;
+        renderedLines = lines;
+        Compose(snapshot);
     }
 
-    private void Compose()
+    private void Compose(BuildwrightControlHudSnapshot snapshot)
     {
-        width = CalculateWidth(snapshot);
-        height = CalculateHeight(snapshot);
-        Composers[ComposerKey]?.Dispose();
-        Composers.Remove(ComposerKey);
-
-        // Keep the text surface flush with the lower-right screen edges.
-        var root = ElementBounds.Fixed(EnumDialogArea.RightBottom, 0, 0, width, height);
-        var content = ElementBounds.Fixed(0, 0, width, height);
-        Composers[ComposerKey] = capi.Gui.CreateCompo(ComposerKey, root)
-            .AddStaticCustomDraw(ElementBounds.Fill, BuildwrightUiStyle.DrawHudBackground)
-            .AddDynamicCustomDraw(content, DrawText, "controls")
-            .Compose();
-    }
-
-    private void DrawText(Context context, ImageSurface surface, ElementBounds bounds)
-    {
-        _ = surface;
-        _ = bounds;
-        var xStart = GuiElement.scaled(HorizontalPadding / 2d);
-        var maxX = GuiElement.scaled(width - HorizontalPadding / 2d);
-        var y = GuiElement.scaled(22);
-
+        int screenWidth = viewport.Width > 0 ? (int)(viewport.Width / viewport.Scale) : 1280;
+        int widthLimit = Math.Max(1, Math.Min(MaxWidth, screenWidth));
+        double requiredWidth = 0;
         foreach (var line in snapshot.Lines)
         {
-            var fontSize = line.IsTitle ? 16f : 14f;
-            var lineHeight = GuiElement.scaled(line.IsTitle ? 26 : 24);
-            var font = BuildwrightUiStyle.HudFont(fontSize);
-            font.SetupContext(context);
-            var lineX = xStart;
-            foreach (var segment in line.Segments)
-            {
-                var remaining = segment.Text;
-                while (remaining.Length > 0)
-                {
-                    if (lineX >= maxX)
-                    {
-                        lineX = xStart;
-                        y += lineHeight;
-                    }
-
-                    var length = FittingPrefixLength(context, remaining, maxX - lineX);
-                    if (length == 0)
-                    {
-                        lineX = xStart;
-                        y += lineHeight;
-                        continue;
-                    }
-
-                    var text = remaining[..length];
-                    context.SetSourceRGBA(0.0, 0.0, 0.0, 0.76);
-                    context.MoveTo(lineX + GuiElement.scaled(1), y + GuiElement.scaled(1));
-                    context.ShowText(text);
-                    context.SetSourceRGBA(segment.Color[0], segment.Color[1], segment.Color[2], segment.Color[3]);
-                    context.MoveTo(lineX, y);
-                    context.ShowText(text);
-                    lineX += context.TextExtents(text).XAdvance;
-                    remaining = remaining[length..];
-                }
-            }
-            y += lineHeight;
+            var font = Font(line);
+            var text = string.Concat(line.Segments.Select(segment => segment.Text));
+            requiredWidth = Math.Max(requiredWidth, font.GetTextExtents(text).XAdvance / viewport.Scale);
         }
-    }
-
-    private static int CalculateWidth(BuildwrightControlHudSnapshot value)
-    {
-        var maxWidth = value.Lines.Count == 0
-            ? 0
-            : value.Lines.Max(line => line.Segments.Sum(segment => EstimateTextWidth(segment.Text)));
-        return Math.Clamp((int)Math.Ceiling(maxWidth) + HorizontalPadding, HorizontalPadding + 24, MaxWidth);
-    }
-
-    private static double EstimateTextWidth(string value)
-    {
-        var width = 0d;
-        foreach (var character in value)
+        int width = Math.Min(widthLimit, (int)Math.Ceiling(requiredWidth) + 2 * Padding + 4);
+        int textWidth = Math.Max(1, width - 2 * Padding);
+        var heights = snapshot.Lines.Select(line => (int)Math.Ceiling(capi.Gui.Text.GetMultilineTextHeight(
+            Font(line), string.Concat(line.Segments.Select(segment => segment.Text)),
+            GuiElement.scaled(textWidth)) / viewport.Scale)).ToArray();
+        int height = 2 * Padding + heights.Sum() + Math.Max(0, heights.Length - 1) * LineGap;
+        Composers[ComposerKey]?.Dispose();
+        Composers.Remove(ComposerKey);
+        var root = ElementBounds.Fixed(EnumDialogArea.RightBottom, 0, 0, width, height);
+        var composer = capi.Gui.CreateCompo(ComposerKey, root)
+            .AddGameOverlay(ElementBounds.Fill, GuiStyle.DialogLightBgColor);
+        int y = Padding;
+        for (int i = 0; i < snapshot.Lines.Count; i++)
         {
-            width += character <= 0x7f ? 8 : 14;
+            composer.AddRichtext(renderedLines[i], Font(snapshot.Lines[i]),
+                ElementBounds.Fixed(Padding, y, textWidth, heights[i]));
+            y += heights[i] + LineGap;
         }
-        return width;
+        Composers[ComposerKey] = composer.Compose(false);
     }
 
-    private static int CalculateHeight(BuildwrightControlHudSnapshot value)
+    private static CairoFont Font(BuildwrightControlHudLine line) =>
+        line.IsTitle ? BuildwrightUiStyle.BodyFont() : BuildwrightUiStyle.DetailFont();
+
+    internal static string ToRichText(BuildwrightControlHudLine line) => string.Concat(line.Segments.Select(segment =>
     {
-        var lineCount = value.Lines.Count == 0 ? 1 : value.Lines.Count;
-        return VerticalPadding + 26 + Math.Max(0, lineCount - 1) * 24;
-    }
-
-    private static int FittingPrefixLength(Context context, string value, double availableWidth)
-    {
-        if (availableWidth <= 0 || value.Length == 0) return 0;
-        if (context.TextExtents(value).XAdvance <= availableWidth) return value.Length;
-
-        var length = value.Length;
-        while (length > 1 && context.TextExtents(value[..length]).XAdvance > availableWidth)
-        {
-            length--;
-        }
-        return context.TextExtents(value[..length]).XAdvance <= availableWidth ? length : 0;
-    }
+        string text = System.Security.SecurityElement.Escape(segment.Text) ?? "";
+        var color = segment.Color;
+        string hex = string.Concat(color.Take(3).Select(channel =>
+            ((int)Math.Round(Math.Clamp(channel, 0, 1) * 255)).ToString("X2")));
+        return $"<font color=\"#{hex}\">{text}</font>";
+    }));
 }
 
 internal sealed record BuildwrightControlHudSnapshot(IReadOnlyList<BuildwrightControlHudLine> Lines);
@@ -155,7 +82,7 @@ internal sealed record BuildwrightControlHudSnapshot(IReadOnlyList<BuildwrightCo
 internal sealed record BuildwrightControlHudLine(bool IsTitle, IReadOnlyList<BuildwrightControlHudSegment> Segments)
 {
     public static BuildwrightControlHudLine Title(string text) => new(true,
-        new[] { new BuildwrightControlHudSegment(text, BuildwrightControlHudColors.Blue) });
+        new[] { new BuildwrightControlHudSegment(text, BuildwrightControlHudColors.Text) });
 
     public static BuildwrightControlHudLine Normal(params BuildwrightControlHudSegment[] segments) => new(false, segments);
 }
@@ -164,8 +91,8 @@ internal readonly record struct BuildwrightControlHudSegment(string Text, double
 
 internal static class BuildwrightControlHudColors
 {
-    public static readonly double[] Text = { 0.90, 0.93, 0.97, 0.98 };
-    public static readonly double[] Blue = { 0.46, 0.78, 1.00, 0.98 };
-    public static readonly double[] Green = { 0.62, 1.00, 0.68, 0.98 };
-    public static readonly double[] Red = { 1.00, 0.58, 0.55, 0.98 };
+    public static double[] Text => GuiStyle.DialogDefaultTextColor;
+    public static double[] Blue => GuiStyle.DialogDefaultTextColor;
+    public static double[] Green => GuiStyle.SuccessTextColor;
+    public static double[] Red => GuiStyle.ErrorTextColor;
 }

@@ -6,7 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="ImGuiSmoke\**\*.cs" />
     <ProjectReference Include="..\Buildwright.csproj" />
     <ProjectReference Include="..\BuildwrightServer\BuildwrightServer.csproj" Aliases="Server" />
     <Reference Include="Newtonsoft.Json" HintPath="$(VINTAGE_STORY)\Lib\Newtonsoft.Json.dll" Private="true" />

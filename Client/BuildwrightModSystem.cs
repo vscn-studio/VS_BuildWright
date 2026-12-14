@@ -23,7 +23,7 @@ public sealed class BuildwrightModSystem : ModSystem
     private const int MaxHighlightCells = 32768;
     private const int MaxGridPlacements = 512;
 
-    internal BuildwrightImGui Windows { get; private set; } = null!;
+    internal float GhostOpacity => config.GhostAlpha;
     internal bool IsCreativeMode => capi?.World.Player?.WorldData?.CurrentGameMode == EnumGameMode.Creative;
     private ICoreClientAPI? capi;
     private readonly SelectionState selection = new();
@@ -31,10 +31,6 @@ public sealed class BuildwrightModSystem : ModSystem
     private BlueprintRepository? repository;
     private WorldOperationService? worldOperations;
     private BuildwrightWorkspaceDialog? workspaceDialog;
-    private readonly Dictionary<BuildwrightWorkspacePage, BuildwrightWorkspaceDialog> toolDialogs = new();
-    private BuildwrightBuildInfoDialog? materialsDialog;
-    private BuildwrightBuildInfoDialog? diffDialog;
-    private BlueprintLibraryDialog? libraryDialog;
     private BuildwrightGhostMesh? activeMesh;
     private BuildwrightGhostRenderer? activeRenderer;
     private BuildwrightTracker? activeTracker;
@@ -70,7 +66,7 @@ public sealed class BuildwrightModSystem : ModSystem
     public override void StartClientSide(ICoreClientAPI api)
     {
         capi = api;
-        Windows = new BuildwrightImGui(api);
+        api.Event.LeaveWorld += CloseWorkspace;
         config = BuildwrightConfig.Load(api);
         if (!Enum.IsDefined(typeof(BuildwrightToolMode), config.ToolMode)) config.ToolMode = BuildwrightToolMode.AreaSelection;
         activeMode = config.DefaultMatchingMode;
@@ -90,8 +86,8 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void OnControlHudTick(float dt)
     {
-        if (!IsCreativeMode) CloseRegionOperationsWindow();
-        var showControls = ShouldShowControlHud();
+        workspaceDialog?.RefreshState();
+        var showControls = workspaceDialog?.IsOpened() != true && ShouldShowControlHud();
         if (controlHud != null)
         {
             if (showControls)
@@ -133,11 +129,10 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void OnMouseWheelMove(MouseWheelEventArgs args)
     {
-        if (Windows.EditingBlueprint) return;
         // Let the progress HUD's material list consume the wheel before the
         // stick tool mode/selection handler sees it.
         if (activeHud?.IsMouseOverMaterials() == true) return;
-        if (args.IsHandled || !config.ToolItemEnabled || !IsProjectionStickHeld()) return;
+        if (workspaceDialog?.Confirming == true || args.IsHandled || !config.ToolItemEnabled || !IsProjectionStickHeld()) return;
         var amount = args.delta != 0 ? args.delta : Math.Sign(args.deltaPrecise);
         if (amount == 0) return;
 
@@ -357,7 +352,7 @@ public sealed class BuildwrightModSystem : ModSystem
             (stack.Id == 2644 || string.Equals(stack.Collectible?.Code?.ToString(), "game:stick", StringComparison.OrdinalIgnoreCase)));
     }
 
-    private bool IsToolInputActive() => !Windows.EditingBlueprint && config.ToolItemEnabled && !config.ToolMode.IsDisabled() &&
+    private bool IsToolInputActive() => config.ToolItemEnabled && !config.ToolMode.IsDisabled() &&
         IsProjectionStickHeld() && capi?.Input.MouseGrabbed == true;
 
     private bool ShouldShowControlHud() => config.ToolItemEnabled && !config.ToolMode.IsDisabled() && IsProjectionStickHeld();
@@ -491,7 +486,7 @@ public sealed class BuildwrightModSystem : ModSystem
         };
     }
 
-    private string HotkeyLabel(string code, string fallback)
+    internal string HotkeyLabel(string code, string fallback)
     {
         try
         {
@@ -536,7 +531,6 @@ public sealed class BuildwrightModSystem : ModSystem
             altPressed: alt, ctrlPressed: ctrl, shiftPressed: shift);
         api.Input.SetHotKeyHandler(code, _ =>
         {
-            if (Windows.EditingBlueprint) return false;
             action();
             return true;
         });
@@ -550,16 +544,16 @@ public sealed class BuildwrightModSystem : ModSystem
             ? "chat.tool-enabled" : "chat.tool-disabled"));
     }
 
-    private void TogglePlayerControl()
+    internal void TogglePlayerControl()
     {
-        if (!Windows.AnyOpened)
+        if (workspaceDialog?.IsOpened() != true)
         {
             capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.open-workbench-first"));
             return;
         }
 
-        var enablePlayerControl = !Windows.PlayerControl;
-        Windows.SetPlayerControl(enablePlayerControl);
+        if (workspaceDialog.Confirming) return;
+        var enablePlayerControl = workspaceDialog.TogglePlayerControl();
         capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get(enablePlayerControl
             ? "chat.player-control-enabled" : "chat.player-control-disabled"));
     }
@@ -596,7 +590,12 @@ public sealed class BuildwrightModSystem : ModSystem
             return;
         }
 
-        new BuildwrightConfirmDialog(capi, BuildwrightLang.Get(config.ToolMode.ConfirmLanguageKey()), ExecuteToolOperation).TryOpen();
+        var mode = config.ToolMode;
+        var workspace = GetWorkspace();
+        workspace.Confirm(BuildwrightLang.Get(mode.ConfirmLanguageKey()), () =>
+        {
+            if (config.ToolMode == mode) ExecuteToolOperation();
+        });
     }
 
     private void ExecuteToolOperation()
@@ -1211,7 +1210,7 @@ public sealed class BuildwrightModSystem : ModSystem
             activeAnchorOffset,
             activeRenderer.Origin, activeRenderer.RotationQuarterTurns, activeRenderer.Mirror, activeMode,
             activeDocument?.ChiselData, activeDocument?.BlockEntities);
-        activeHud = new BuildwrightHud(capi, activeTracker, activeName, WorkspaceCopyMaterials);
+        activeHud = new BuildwrightHud(capi, activeTracker, activeName, WorkspaceCopyMaterials, activeDocument, activeMode);
         progressHudHidden = false;
         activeHud.TryOpen();
         lastScan = 0;
@@ -1603,74 +1602,38 @@ public sealed class BuildwrightModSystem : ModSystem
             : "[Buildwright] " + string.Join(" | ", list.Select(x => $"{x.Name} {x.Dimensions}")));
     }
 
-    private void OpenLibrary()
+    private BuildwrightWorkspaceDialog GetWorkspace() =>
+        workspaceDialog ??= new BuildwrightWorkspaceDialog(capi!, this, BuildwrightLang.Get("ui.workbench.title"));
+
+    private void CloseWorkspace()
     {
-        if (capi == null) return;
-        if (libraryDialog?.IsOpened() == true) { libraryDialog.TryClose(); return; }
-        try
-        {
-            libraryDialog?.Dispose();
-            libraryDialog = new BlueprintLibraryDialog(capi, this);
-            libraryDialog.TryOpen();
-        }
-        catch (Exception exception)
-        {
-            libraryDialog?.Dispose();
-            libraryDialog = null;
-            capi.Logger.Error("[buildwright] Failed to open blueprint library: {0}", exception);
-            capi.ShowChatMessage("[Buildwright] Blueprint library could not be opened. See client-main.log.");
-        }
+        workspaceDialog?.TryClose();
+        workspaceDialog?.Dispose();
+        workspaceDialog = null;
     }
 
-    private void OpenWorkspace()
+    private void OpenLibrary() => WorkspaceOpenTool(BuildwrightWorkspacePage.Library);
+    private void OpenWorkspace() => WorkspaceOpenTool(null);
+    internal void WorkspaceOpenMaterials() => WorkspaceOpenTool(BuildwrightWorkspacePage.Materials);
+    internal void WorkspaceOpenDiff() => WorkspaceOpenTool(BuildwrightWorkspacePage.Differences);
+
+    private void WorkspaceOpenTool(BuildwrightWorkspacePage? page)
     {
         if (capi == null) return;
-        if (workspaceDialog?.IsOpened() == true)
-        {
-            workspaceDialog.TryClose();
-            CloseRegionOperationsWindow();
-            return;
-        }
         try
         {
-            workspaceDialog?.Dispose();
-            workspaceDialog = new BuildwrightWorkspaceDialog(capi, this, BuildwrightWorkspacePage.Dashboard);
-            workspaceDialog.TryOpen();
-            EnsureRegionOperationsWindow();
+            var workspace = GetWorkspace();
+            if (workspace.IsOpened() && (page == null || workspace.Page == page))
+                workspace.TryClose();
+            else
+                workspace.ShowPage(page ?? workspace.Page);
         }
         catch (Exception exception)
         {
-            workspaceDialog?.Dispose();
-            workspaceDialog = null;
-            capi.Logger.Error("[buildwright] Failed to open workbench: {0}", exception);
-            capi.ShowChatMessage("[Buildwright] Workbench could not be opened. See client-main.log.");
-        }
-    }
-
-    private void EnsureRegionOperationsWindow()
-    {
-        if (capi == null || !IsCreativeMode) return;
-        if (toolDialogs.TryGetValue(BuildwrightWorkspacePage.Region, out var existing) && existing.IsOpened()) return;
-        try
-        {
-            existing?.Dispose();
-            var dialog = new BuildwrightWorkspaceDialog(capi, this, BuildwrightWorkspacePage.Region);
-            toolDialogs[BuildwrightWorkspacePage.Region] = dialog;
-            dialog.TryOpen();
-        }
-        catch (Exception exception)
-        {
-            capi.Logger.Error("[buildwright] Failed to open region operations window: {0}", exception);
+            CloseWorkspace();
+            capi.Logger.Error("[buildwright] Failed to open workspace: {0}", exception);
             capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("ui.workbench.open-failed"));
         }
-    }
-
-    internal void CloseRegionOperationsWindow()
-    {
-        if (!toolDialogs.TryGetValue(BuildwrightWorkspacePage.Region, out var dialog)) return;
-        dialog.TryClose();
-        dialog.Dispose();
-        toolDialogs.Remove(BuildwrightWorkspacePage.Region);
     }
 
     internal BuildwrightWorkspaceState GetWorkspaceState()
@@ -1700,33 +1663,6 @@ public sealed class BuildwrightModSystem : ModSystem
         };
     }
 
-    internal void WorkspaceOpenTool(BuildwrightWorkspacePage page)
-    {
-        if (capi == null || page == BuildwrightWorkspacePage.Dashboard) return;
-        if (page == BuildwrightWorkspacePage.Region && !IsCreativeMode) return;
-        if (toolDialogs.TryGetValue(page, out var existing) && existing.IsOpened())
-        {
-            existing.TryClose();
-            return;
-        }
-
-        try
-        {
-            existing?.Dispose();
-            var dialog = new BuildwrightWorkspaceDialog(capi, this, page);
-            toolDialogs[page] = dialog;
-            dialog.TryOpen();
-        }
-        catch (Exception exception)
-        {
-            capi.Logger.Error("[buildwright] Failed to open {0} tool window: {1}", page, exception);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("ui.workbench.open-failed"));
-        }
-    }
-
-    internal void WorkspaceOpenMaterials() => OpenBuildInfo(BuildwrightBuildInfoKind.Materials);
-    internal void WorkspaceOpenDiff() => OpenBuildInfo(BuildwrightBuildInfoKind.Differences);
-
     internal List<MaterialRequirement> GetWorkspaceMaterials()
     {
         var requirements = GetMaterialRequirements();
@@ -1741,31 +1677,6 @@ public sealed class BuildwrightModSystem : ModSystem
     }
 
     internal DiffResult? GetWorkspaceDiff() => activeTracker?.Current;
-
-    private void OpenBuildInfo(BuildwrightBuildInfoKind kind)
-    {
-        if (capi == null) return;
-        var existing = kind == BuildwrightBuildInfoKind.Materials ? materialsDialog : diffDialog;
-        if (existing?.IsOpened() == true)
-        {
-            existing.TryClose();
-            return;
-        }
-
-        try
-        {
-            existing?.Dispose();
-            var dialog = new BuildwrightBuildInfoDialog(capi, this, kind);
-            if (kind == BuildwrightBuildInfoKind.Materials) materialsDialog = dialog;
-            else diffDialog = dialog;
-            dialog.TryOpen();
-        }
-        catch (Exception exception)
-        {
-            capi.Logger.Error("[buildwright] Failed to open {0} window: {1}", kind, exception);
-            capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("ui.workbench.open-failed"));
-        }
-    }
 
     internal void WorkspaceSetCorner1() => SetCorner(1);
     internal void WorkspaceSetCorner2() => SetCorner(2);
@@ -1826,63 +1737,6 @@ public sealed class BuildwrightModSystem : ModSystem
             return;
         }
         LoadBlueprintFromLibrary(name.Trim());
-    }
-
-    internal void WorkspaceOpenLibrary() => OpenLibrary();
-
-    internal void WorkspaceOpenBlockEditor(string? name = null)
-    {
-        if (repository == null || capi == null) return;
-        if (string.IsNullOrWhiteSpace(name) && activeLibraryPath == null)
-        {
-            if (libraryDialog?.IsOpened() != true) OpenLibrary();
-            return;
-        }
-        try
-        {
-            string path = string.IsNullOrWhiteSpace(name) ? activeLibraryPath! : BlueprintPathForName(name.Trim());
-            var result = OpenBlockEditor(path);
-            if (!result.Success) capi.ShowChatMessage("[Buildwright] " + result.Message);
-        }
-        catch (Exception ex) { capi.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); }
-    }
-
-    internal LibraryOperationResult OpenBlockEditor(string path)
-    {
-        if (repository == null || capi == null) return LibraryOperationResult.Fail(BuildwrightLang.Get("ui.library.select-file"));
-        if (Windows.EditingBlueprint) return LibraryOperationResult.Ok(string.Empty);
-        try
-        {
-            var document = repository.LoadPath(path);
-            var session = new BlueprintBlockEditSession(document,
-                code => capi.World.GetBlock(new AssetLocation(code))?.ForFluidsLayer == true,
-                (payload, offset) => BlueprintBlockEditorDialog.ShiftEntity(capi, payload, offset));
-            var editor = new BlueprintBlockEditorDialog(capi, this, path, session, edited =>
-            {
-                repository.SavePath(path, edited, overwrite: true);
-                libraryDialog?.RefreshAfterEdit();
-                if (path == activeLibraryPath) RefreshEditedProjection(edited);
-            });
-            if (!editor.TryOpen()) { editor.Dispose(); return LibraryOperationResult.Fail(BuildwrightLang.Get("ui.library.select-file")); }
-            return LibraryOperationResult.Ok(string.Empty);
-        }
-        catch (Exception ex) { return LibraryOperationResult.Fail(BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message)); }
-    }
-
-    private void RefreshEditedProjection(BlueprintDocument edited)
-    {
-        try
-        {
-            activeSchematic = ParseSchematic(edited);
-            activeDocument = edited;
-            activeAnchorOffset = edited.Metadata.AnchorOffset;
-            RebuildGhost();
-        }
-        catch (Exception ex)
-        {
-            ClearGhost();
-            capi?.ShowChatMessage("[Buildwright] " + BuildwrightLang.Get("chat.blueprint-load-failed", ex.Message));
-        }
     }
 
     internal void WorkspaceImportBlueprint(string path, string name)
@@ -2280,48 +2134,6 @@ public sealed class BuildwrightModSystem : ModSystem
         }
     }
 
-    internal LibraryOperationResult ReplaceBlueprintMaterial(string path, string sourceCode, string targetCode)
-    {
-        if (repository == null) return LibraryOperationResult.Fail("蓝图库不可用。");
-        try
-        {
-            var document = repository.LoadPath(path);
-            var replacements = BlueprintEditor.ReplaceMaterial(document, sourceCode, targetCode);
-            repository.SavePath(path, document, overwrite: true);
-            return LibraryOperationResult.Ok(BuildwrightLang.Get("ui.library.edit-replaced", replacements));
-        }
-        catch (Exception exception) { return LibraryOperationResult.Fail("替换失败：" + exception.Message); }
-    }
-
-    internal List<BlueprintMaterialOption> GetBlueprintMaterialOptions(string path)
-    {
-        if (repository == null) return new List<BlueprintMaterialOption>();
-        try
-        {
-            var document = repository.LoadPath(path);
-            var codes = document.Schematic["BlockCodes"] as JObject;
-            var ids = document.Schematic["BlockIds"] as JArray;
-            if (codes == null || ids == null) return new List<BlueprintMaterialOption>();
-            var counts = ids.Values<int>().GroupBy(id => id).ToDictionary(group => group.Key, group => group.Count());
-            foreach (var chisel in document.ChiselData)
-            foreach (var id in chisel.BlockIds.Distinct()) counts[id] = counts.GetValueOrDefault(id) + 1;
-            return codes.Properties()
-                .Select(property => (Valid: int.TryParse(property.Name, out var id), Id: id,
-                    Code: property.Value.Value<string>() ?? string.Empty))
-                .Where(entry => entry.Valid && !string.IsNullOrWhiteSpace(entry.Code) && counts.GetValueOrDefault(entry.Id) > 0)
-                .Select(entry =>
-                {
-                    var count = counts.GetValueOrDefault(entry.Id);
-                    var name = GetBlockDisplayName(entry.Code);
-                    return new BlueprintMaterialOption(entry.Code,
-                        BuildwrightLang.Get("ui.library.edit-material-option", name, count, entry.Code), count);
-                })
-                .OrderBy(option => option.Label, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-        }
-        catch { return new List<BlueprintMaterialOption>(); }
-    }
-
     internal string? SampleAimedBlockCode()
     {
         if (capi?.World.Player?.CurrentBlockSelection?.Position is not { } position) return null;
@@ -2536,16 +2348,8 @@ public sealed class BuildwrightModSystem : ModSystem
 
     public override void Dispose()
     {
-        workspaceDialog?.Dispose();
-        workspaceDialog = null;
-        foreach (var dialog in toolDialogs.Values) dialog.Dispose();
-        toolDialogs.Clear();
-        materialsDialog?.Dispose();
-        materialsDialog = null;
-        diffDialog?.Dispose();
-        diffDialog = null;
-        libraryDialog?.Dispose();
-        libraryDialog = null;
+        if (capi != null) capi.Event.LeaveWorld -= CloseWorkspace;
+        CloseWorkspace();
         if (capi != null) capi.Input.InWorldAction -= OnInWorldAction;
         if (capi != null)
         {
@@ -2565,7 +2369,6 @@ public sealed class BuildwrightModSystem : ModSystem
         ClearGhost();
         ClearHighlights();
         capi = null;
-        Windows?.Dispose();
         base.Dispose();
     }
 }

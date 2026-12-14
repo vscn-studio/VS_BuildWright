@@ -26,8 +26,8 @@ mod. The upstream MIT notice accompanies the client in `LICENSE-QPTech.txt`.
 
 ## External dependencies and assets
 
-Vintage Story and its API/game assemblies, VSImGui 1.2.7, ImGui.NET, Dear ImGui,
-Newtonsoft.Json, OpenTK, SkiaSharp, Cairo, and protobuf-net retain their
+Vintage Story and its API/game assemblies, Newtonsoft.Json, OpenTK, SkiaSharp,
+Cairo, and protobuf-net retain their
 respective owners' rights and licenses. Their binaries are not
 included in the source distribution or mod Release ZIPs unless explicitly stated
 by their own license.
@@ -55,3 +55,14 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
 AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Workbench icons
+
+Icons made by Delapouite, Lorc and Sbed from https://game-icons.net/,
+licensed under Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/).
+The following assets in `assets/buildwright/textures/icons` retain that license.
+
+- Icons made by Delapouite — expand, bookshelf, files, cube, brick-wall (adapted as brick-pile), checklist, move, plain-padlock, clockwise-rotation, anticlockwise-rotation, trash-can, save, open-folder, full-folder, load, check-mark, crosshair, previous-button, next-button, arrow-cursor.
+- Icons made by Lorc — claw-hammer, mirror-mirror, magnifying-glass, cycle.
+- Icons made by Sbed — cancel.
+- The four arrow icons adapt plain-arrow by Delapouite with rotations for each direction. Several workbench icons simplify or redraw the original silhouettes for legibility at small sizes. The blueprint, import, player, layer-up, layer-down and progress symbols were drawn for Buildwright.

@@ -12,8 +12,8 @@ those portions. No Fieldwright DLL, binary, or asset is bundled.
 
 ## External dependencies
 
-Vintage Story and its API/game assemblies, VSImGui 1.2.7 (Maltiez), ImGui.NET,
-Dear ImGui, Newtonsoft.Json, OpenTK, SkiaSharp, Cairo, protobuf-net, and other
+Vintage Story and its API/game assemblies, Newtonsoft.Json, OpenTK, SkiaSharp,
+Cairo, protobuf-net, and other
 external libraries retain their respective owners' licenses.
 They are supplied by the build environment or the user's installation and are
 not relicensed by Buildwright.

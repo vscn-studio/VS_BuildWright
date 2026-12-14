@@ -41,6 +41,8 @@ internal sealed class BuildwrightTracker : IDisposable
     public IReadOnlyList<MaterialRequirement> Materials { get; private set; } = Array.Empty<MaterialRequirement>();
     public bool HasScanResult { get; private set; }
     public string BlueprintName { get; }
+    internal ChiselVoxelData? ChiselPreview => expectedChisel.Values.FirstOrDefault(data =>
+        data.BlockIds.Length > 0 && data.VoxelCuboids.Length > 0);
     public int RecommendedScanIntervalMs
     {
         get

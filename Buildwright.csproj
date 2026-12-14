@@ -5,7 +5,6 @@
     <OutputPath>bin\$(Configuration)\Mods\buildwright</OutputPath>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <ImGuiDirectory Condition="'$(ImGuiDirectory)' == ''">$(MSBuildProjectDirectory)\..\vsimgui_1.2.7</ImGuiDirectory>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <RootNamespace>Buildwright</RootNamespace>
@@ -18,8 +17,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Reference Include="VSImGui" HintPath="$(ImGuiDirectory)\VSImGui.dll" Private="false" />
-    <Reference Include="ImGui.NET" HintPath="$(ImGuiDirectory)\ImGui.NET.dll" Private="false" />
     <Reference Include="VintagestoryAPI" HintPath="$(VintageStoryPath)\VintagestoryAPI.dll" Private="false" />
     <Reference Include="VintagestoryLib" HintPath="$(VintageStoryPath)\VintagestoryLib.dll" Private="false" />
     <Reference Include="VSSurvivalMod" HintPath="$(VintageStoryPath)\Mods\VSSurvivalMod.dll" Private="false" />
@@ -49,7 +46,6 @@
   <Target Name="ValidateVintageStoryPath" BeforeTargets="BeforeBuild">
     <Error Condition="'$(VintageStoryPath)' == '' or !Exists('$(VintageStoryPath)\VintagestoryAPI.dll')"
       Text="Set VINTAGE_STORY or pass /p:VintageStoryPath to a Vintage Story installation." />
-    <Error Condition="!Exists('$(ImGuiDirectory)\VSImGui.dll') or !Exists('$(ImGuiDirectory)\ImGui.NET.dll')" Text="Set ImGuiDirectory to the vsimgui 1.2.7 mod directory." />
   </Target>
 
   <Target Name="PackageBuildwright" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">

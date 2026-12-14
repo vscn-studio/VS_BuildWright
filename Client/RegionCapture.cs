@@ -111,6 +111,19 @@ internal static class RegionCapture
                 && !document.Metadata.Dependencies.Contains(domain, StringComparer.OrdinalIgnoreCase))
                 document.Metadata.Dependencies.Add(domain);
         }
+        var domains = schematic.BlockCodes.Values.Concat(schematic.ItemCodes.Values)
+            .Select(code => code.Domain).Where(domain => !string.IsNullOrWhiteSpace(domain))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var mod in world.Api.ModLoader.Mods)
+        {
+            var id = mod.Info?.ModID;
+            var version = mod.Info?.Version;
+            if (!string.IsNullOrWhiteSpace(id) && domains.Contains(id) && !string.IsNullOrWhiteSpace(version))
+            {
+                document.Metadata.DependencyVersions ??= new(StringComparer.OrdinalIgnoreCase);
+                document.Metadata.DependencyVersions[id] = version;
+            }
+        }
         return document;
     }
 
