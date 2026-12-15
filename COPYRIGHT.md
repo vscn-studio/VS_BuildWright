@@ -62,7 +62,9 @@ Icons made by Delapouite, Lorc and Sbed from https://game-icons.net/,
 licensed under Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/).
 The following assets in `assets/buildwright/textures/icons` retain that license.
 
-- Icons made by Delapouite — expand, bookshelf, wireframe-globe, files, cube, brick-wall (adapted as brick-pile), checklist, move, plain-padlock, clockwise-rotation, anticlockwise-rotation, trash-can, save, open-folder, full-folder, load, check-mark, crosshair, previous-button, next-button, arrow-cursor.
+- Icons made by Delapouite — expand, bookshelf, files, cube, brick-wall (adapted as brick-pile), checklist, move, plain-padlock, clockwise-rotation, anticlockwise-rotation, trash-can, save, open-folder, full-folder, load, check-mark, crosshair, previous-button, next-button, arrow-cursor.
 - Icons made by Lorc — claw-hammer, mirror-mirror, magnifying-glass, cycle.
 - Icons made by Sbed — cancel.
-- The four arrow icons adapt plain-arrow by Delapouite with rotations for each direction. Several workbench icons simplify or redraw the original silhouettes for legibility at small sizes. The blueprint, import, player, layer-up, layer-down and progress symbols were drawn for Buildwright.
+- The four arrow icons adapt plain-arrow by Delapouite with rotations for each direction. Several workbench icons simplify or redraw the original silhouettes for legibility at small sizes. The wireframe-globe, blueprint, import, player, layer-up, layer-down and progress symbols were drawn for Buildwright.
+
+The AFDIAN logo is provided for the VSCN Studio support link.

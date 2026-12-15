@@ -15,6 +15,7 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
     private readonly record struct Vertex(Vector3 Position, Vector2 UV, uint Color);
     private readonly record struct Batch(int Texture, int Start, int Count);
     private readonly List<Batch> batches = [];
+    private readonly List<int> ownedTextures = [];
     private int program, vao, vertexBuffer, indexBuffer, framebuffer, texture, depth;
     private int width, height;
     private Vector3 center;
@@ -28,6 +29,28 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
         using var state = new PreviewGlState();
         EnsureProgram();
         Upload(visit => BuildwrightGhostMesh.VisitEditorCells(api, schematic, document, visit));
+    }
+
+    internal void LoadCommunity(CommunityPreview preview)
+    {
+        using var state = new PreviewGlState();
+        EnsureProgram();
+        GL.BindBuffer(BufferTarget.PixelUnpackBuffer, 0);
+        for (int i = 0; i < preview.Atlases.Length; i++)
+        {
+            var atlas = preview.Atlases[i];
+            int id = GL.GenTexture();
+            ownedTextures.Add(id);
+            GL.BindTexture(TextureTarget.Texture2D, id);
+            GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, atlas.Width, atlas.Height, 0,
+                PixelFormat.Rgba, PixelType.UnsignedByte, preview.Pixels[i]);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+        }
+        preview.Mesh.TextureIds = ownedTextures.ToArray();
+        Upload(visit => visit(0, 0, preview.Mesh));
     }
 
     public void Render(int w, int h, float yaw)
@@ -253,6 +276,8 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
 
     public void Dispose()
     {
+        foreach (var id in ownedTextures) GL.DeleteTexture(id);
+        ownedTextures.Clear();
         if (program != 0) GL.DeleteProgram(program);
         if (vao != 0) GL.DeleteVertexArray(vao);
         if (vertexBuffer != 0) GL.DeleteBuffer(vertexBuffer);
@@ -260,6 +285,7 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
         if (framebuffer != 0) GL.DeleteFramebuffer(framebuffer);
         if (texture != 0) GL.DeleteTexture(texture);
         if (depth != 0) GL.DeleteRenderbuffer(depth);
+        program = vao = vertexBuffer = indexBuffer = framebuffer = texture = depth = 0;
         width = height = 0; batches.Clear();
     }
 

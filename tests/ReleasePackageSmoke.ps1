@@ -1,4 +1,4 @@
-param([string]$Version = '1.0.6')
+param([string]$Version = '1.0.7')
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -42,8 +42,10 @@ function Test-Package([string]$modid, [string]$assembly, [string]$side, [hashtab
             $keyDifference = @(Compare-Object @($en.Keys | Sort-Object) @($zh.Keys | Sort-Object))
             Assert-Check ($keyDifference.Count -eq 0) 'Client language key sets differ'
             foreach ($language in @($en, $zh)) {
+                Assert-Check (-not @($language.Keys | Where-Object { $_ -match 'website|ui\.schematics\.' }).Count) 'Legacy website keys remain in the package'
                 Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.workbench.dock.community'])) 'Community browser menu is missing'
-                Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.community.save'])) 'Community import button is missing'
+                Assert-Check (-not $language.ContainsKey('buildwright:ui.community.save')) 'Community download action should be absent'
+                Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.afdian'])) 'AFDIAN button is missing'
                 Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.model.material-rights'])) 'Model material-rights notice is missing'
             }
         }
@@ -68,7 +70,8 @@ foreach ($icon in $icons) {
     $path = "assets/buildwright/textures/icons/$($icon.Name)"
     $clientFiles[$path] = $path
     $svg = [xml](Get-Content -LiteralPath $icon.FullName -Raw)
-    Assert-Check ($svg.svg.viewBox -eq '0 0 512 512') "Invalid workbench icon $path"
+    $viewBox = if ($icon.Name -eq 'afdian.svg') { '0 0 24 24' } else { '0 0 512 512' }
+    Assert-Check ($svg.svg.viewBox -eq $viewBox) "Invalid workbench icon $path"
 }
 Test-Package 'buildwright' 'Buildwright.dll' 'Client' $clientFiles
 Test-Package 'buildwrightserver' 'BuildwrightServer.dll' 'Server' @{

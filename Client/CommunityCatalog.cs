@@ -1,18 +1,25 @@
-using System.IO.Compression;
+using System.Security.Cryptography;
+using Vintagestory.API.Client;
+using SkiaSharp;
 using System.Text;
-using Buildwright.Core;
+
 using Newtonsoft.Json.Linq;
 
 namespace Buildwright.Client;
 
+internal sealed record CommunityAtlas(int Id, string File, int Width, int Height);
+internal sealed record CommunityPreview(MeshData Mesh, List<byte[]> Pixels, CommunityAtlas[] Atlases);
+
 internal sealed record CommunityItem(long Id, string Name, string Author, string Description, string GameVersion,
-    string Dimensions, int Blocks, int Favorites, string Mods)
+    string Dimensions, int Blocks, int Favorites, string Mods, string Digest, CommunityAtlas[] Atlases)
 {
     internal string Link => $"{CommunityCatalog.Site}/{Id}";
 }
 
 internal sealed record CommunityCatalog(int Page, int Pages, int Total, List<CommunityItem> Items)
 {
+    // DiscourseVsSchematics::BlueprintsController::PAGE_SIZE.
+    internal const int BatchSize = 18;
     internal const string Site = "https://vintagestory.top/schematics";
     private static readonly HttpClient Client = new(new HttpClientHandler
     {
@@ -39,7 +46,7 @@ internal sealed record CommunityCatalog(int Page, int Pages, int Total, List<Com
         var data = JObject.Parse(json);
         if (data["items"] is not JArray items) throw new InvalidDataException("Invalid schematics catalog");
         var results = new List<CommunityItem>();
-        foreach (var row in items.OfType<JObject>().Take(18))
+        foreach (var row in items.OfType<JObject>().Take(BatchSize))
         {
             if (row.Value<long>("id") is not > 0 || row["manifest"] is not JObject m ||
                 m["dimensions"] is not JObject d) continue;
@@ -51,30 +58,84 @@ internal sealed record CommunityCatalog(int Page, int Pages, int Total, List<Com
             results.Add(new(row.Value<long>("id"), name, author.Length == 0 ? Short(row.Value<string>("uploader"), 100) : author,
                 Short(m.Value<string>("description"), 600), Short(m.Value<string>("gameVersion"), 32),
                 $"{d.Value<int>("x")}×{d.Value<int>("y")}×{d.Value<int>("z")}", m.Value<int>("blockCount"),
-                row.Value<int>("favorite_count"), string.Join(", ", mods)));
+                row.Value<int>("favorite_count"), string.Join(", ", mods), m.Value<string>("meshSha256") ?? "",
+                (m["atlases"] as JArray ?? []).OfType<JObject>().Select(a => new CommunityAtlas(a.Value<int>("textureId"),
+                    a.Value<string>("file") ?? "", a.Value<int>("width"), a.Value<int>("height"))).ToArray()));
         }
         int pages = Math.Max(1, data.Value<int>("pages"));
         return new(Math.Clamp(data.Value<int>("page"), 1, pages), pages, data.Value<int>("total"), results);
     }
 
-    internal static async Task<BlueprintDocument> Download(CommunityItem item, CancellationToken token)
+    private static readonly SemaphoreSlim Slots = new(3);
+
+    internal static async Task<CommunityPreview> Preview(CommunityItem item, CancellationToken token)
     {
-        var data = await Fetch(item.Link + "/download", 16 << 20, token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        return Decode(data);
+        await Slots.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            string assets = item.Link + "/assets/";
+            if (item.Atlases.Length is < 1 or > 37 ||
+                item.Atlases.Any(a => a.Width is < 1 or > 4096 || a.Height is < 1 or > 4096 ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(a.File, @"\Aatlas-[0-9]{1,10}\.png\z")) ||
+                item.Atlases.Sum(a => (long)a.Width * a.Height) > 4194304)
+                throw new InvalidDataException("Invalid or oversized preview atlas");
+            var mesh = Decode(await Fetch(assets + "preview.mesh", 12 << 20, token).ConfigureAwait(false), item);
+            var pixels = new List<byte[]>();
+            foreach (var atlas in item.Atlases)
+            {
+                var png = await Fetch(assets + atlas.File, 12 << 20, token).ConfigureAwait(false);
+                using var codec = SKCodec.Create(new MemoryStream(png, false));
+                if (codec == null || codec.EncodedFormat != SKEncodedImageFormat.Png ||
+                    codec.Info.Width != atlas.Width || codec.Info.Height != atlas.Height)
+                    throw new InvalidDataException("Invalid preview texture");
+                using var bitmap = SKBitmap.Decode(codec, new SKImageInfo(atlas.Width, atlas.Height,
+                    SKColorType.Rgba8888, SKAlphaType.Unpremul)) ?? throw new InvalidDataException("Invalid PNG");
+                pixels.Add(AtlasPixels(bitmap));
+            }
+            return new(mesh, pixels, item.Atlases);
+        }
+        finally { Slots.Release(); }
     }
 
-    internal static BlueprintDocument Decode(byte[] data)
+    internal static byte[] AtlasPixels(SKBitmap bitmap)
     {
-        using var archive = new ZipArchive(new MemoryStream(data, false), ZipArchiveMode.Read);
-        if (archive.Entries.Count > 32 || archive.Entries.Sum(e => e.Length) > 32 << 20 ||
-            archive.GetEntry("manifest.json") == null) throw new InvalidDataException("Invalid or oversized blueprint");
-        var doc = BlueprintCodec.ReadArchive(archive);
-        var s = doc.Schematic;
-        if (s["Indices"] is not JArray indices || s["BlockIds"] is not JArray ids || ids.Count != indices.Count ||
-            s["BlockCodes"] is not JObject || new[] { "SizeX", "SizeY", "SizeZ" }.Any(k => s.Value<int>(k) is < 1 or > 1024))
-            throw new InvalidDataException("Invalid schematic");
-        return doc;
+        // BWPM row zero is the bottom of the PNG. Match the website's flipY on upload.
+        // Keep UVs unchanged so exact texel boundaries and atlas padding are sampled identically.
+        int stride = bitmap.Width * 4;
+        var pixels = new byte[stride * bitmap.Height];
+        var source = bitmap.GetPixelSpan();
+        for (int y = 0; y < bitmap.Height; y++)
+            source.Slice((bitmap.Height - 1 - y) * bitmap.RowBytes, stride).CopyTo(pixels.AsSpan(y * stride));
+        return pixels;
+    }
+
+    internal static MeshData Decode(byte[] data, CommunityItem item)
+    {
+        if (!Convert.ToHexString(SHA256.HashData(data)).Equals(item.Digest, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Preview checksum mismatch");
+        using var r = new BinaryReader(new MemoryStream(data, false));
+        if (!r.ReadBytes(4).AsSpan().SequenceEqual("BWPM"u8) || r.ReadInt32() != 1)
+            throw new InvalidDataException("Invalid preview format");
+        int n = r.ReadInt32(), count = r.ReadInt32(), textures = r.ReadInt32(), faces = r.ReadInt32(), stride = r.ReadInt32();
+        if (n is < 1 or > 1_000_000 || count < 1 || textures != item.Atlases.Length || stride is not (3 or 6) ||
+            count != (long)faces * stride || data.Length != 28L + n * 24L + count * 4L + textures * 4L + faces)
+            throw new InvalidDataException("Invalid preview layout");
+        var m = new MeshData(false)
+        {
+            xyz = new float[n * 3], Uv = new float[n * 2], Indices = new int[count],
+            VerticesCount = n, IndicesCount = count, TextureIndicesCount = faces, IndicesPerFace = stride
+        };
+        foreach (var array in new[] { m.xyz, m.Uv })
+            for (int i = 0; i < array.Length; i++)
+                if (!float.IsFinite(array[i] = r.ReadSingle())) throw new InvalidDataException("Invalid preview coordinate");
+        m.Rgba = r.ReadBytes(n * 4);
+        for (int i = 0; i < count; i++)
+            if ((uint)(m.Indices[i] = r.ReadInt32()) >= n) throw new InvalidDataException("Invalid preview index");
+        foreach (var atlas in item.Atlases)
+            if (atlas.Id != r.ReadInt32()) throw new InvalidDataException("Invalid atlas order");
+        m.TextureIndices = r.ReadBytes(faces);
+        if (m.TextureIndices.Any(i => i >= textures)) throw new InvalidDataException("Invalid atlas index");
+        return m;
     }
 
     private static async Task<byte[]> Fetch(string url, int limit, CancellationToken token)

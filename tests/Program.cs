@@ -204,14 +204,18 @@ try
     Assert(!new System.Drawing.Rectangle(nextToLegend.X, nextToLegend.Y, 320, 48 + nextToLegend.Capacity * 38)
         .IntersectsWith(legendHud), "Keep the checklist legend visible while the workspace is open");
 
+    Assert(BuildwrightWorkspaceDialog.MenuClearance == 68, "Preserve the original top menu spacing");
+    Assert(BuildwrightWorkspaceDialog.ShortcutOffset >= 160 + 8 &&
+        BuildwrightWorkspaceDialog.BottomClearance >= BuildwrightWorkspaceDialog.ShortcutOffset +
+            BuildwrightWorkspaceDialog.ShortcutHeight + 8, "Keep the toolbar clear of the game's warning and the galleries");
     var wideLibrary = BuildwrightWorkspaceDialog.LibraryLayout(1920, 1080, 1590);
     Assert(wideLibrary.X * 2 + wideLibrary.Width == 1920 && wideLibrary.Y * 2 + wideLibrary.Height == 1080 &&
         wideLibrary.Columns == 5 && wideLibrary.Rows == 3, "Center the library on wide screens with fifteen previews");
     foreach (var (w, h, sideX) in new[] { (1280, 720, below.X), (1280, 540, beside.X), (960, 540, 360), (800, 500, 470) })
     {
         var layout = BuildwrightWorkspaceDialog.LibraryLayout(w, h, sideX);
-        Assert(layout.X >= 0 && layout.X + layout.Width + 10 <= sideX && layout.Y >= 68 &&
-            layout.Y + layout.Height <= h - 164 && layout.CardWidth >= 110 && layout.CardHeight >= 72 && layout.Columns >= 1 && layout.Rows >= 1,
+        Assert(layout.X >= 0 && layout.X + layout.Width + 10 <= sideX && layout.Y >= BuildwrightWorkspaceDialog.MenuClearance &&
+            layout.Y + layout.Height <= h - BuildwrightWorkspaceDialog.BottomClearance && layout.CardWidth >= 110 && layout.CardHeight >= 72 && layout.Columns >= 1 && layout.Rows >= 1,
             "Selection preview and gallery must stay clear of file actions, shortcuts and menu");
     }
 
@@ -222,7 +226,8 @@ try
     {
         var grid = BuildwrightWorkspaceDialog.LibraryLayout(side + 330, height, side);
         Assert(grid.GridTop + grid.Rows * grid.RowHeight <= grid.Height - 8 &&
-            grid.CardHeight + 126 <= grid.Height - 44 && grid.GridX + grid.GridWidth + 12 <= grid.Width - 24 &&
+            grid.Y + grid.Height <= height - BuildwrightWorkspaceDialog.BottomClearance &&
+            grid.CardHeight + (grid.Height < 256 ? 84 : 126) <= grid.Height - 44 && grid.GridX + grid.GridWidth + 12 <= grid.Width - 24 &&
             grid.CardHeight >= 72 && grid.CardWidth >= 110, "Library previews must fit above the folder and beside the scrollbar");
     }
     var codec = new BlueprintCodec();
@@ -244,6 +249,58 @@ try
 
     var vsbp = Path.Combine(root, "smoke.vsbp");
     codec.Write(vsbp, document);
+    var sampleCatalog = CommunityCatalog.Parse("""
+        {"page":2,"pages":3,"total":43,"items":[{"id":9,"uploader":"Ada","favorite_count":7,
+        "manifest":{"name":"测试建筑","dimensions":{"x":3,"y":2,"z":4},"blockCount":18,
+        "requiredMods":[{"id":"chiseltools","version":"1.17.9"}]}}]}
+        """);
+    Assert(sampleCatalog is { Page: 2, Pages: 3, Total: 43 } && sampleCatalog.Items.Single() is
+        { Author: "Ada", Name: "测试建筑", Dimensions: "3×2×4", Favorites: 7, Mods: "chiseltools@1.17.9",
+          Link: "https://vintagestory.top/schematics/9" }, "Discourse summary, public URL and dependencies should match");
+    Assert(CommunityCatalog.Parse("""{"page":1,"pages":1,"total":0,"items":[]}""").Items.Count == 0,
+        "Empty community search should be supported");
+
+    foreach (var (cw, ch) in new[] { (720, 490), (1025, 657), (1280, 720), (1920, 1080), (2561, 1441) })
+    {
+        var gridOnly = BuildwrightWorkspaceDialog.CommunityLayout(cw, ch, false);
+        var siteLayout = BuildwrightWorkspaceDialog.CommunityLayout(cw, ch, true);
+        Assert(Math.Abs(2 * gridOnly.X + gridOnly.Width - cw) <= 1 &&
+            Math.Abs(2 * siteLayout.X + siteLayout.Width + 10 + siteLayout.DetailWidth - cw) <= 1,
+            "Center the visible community panels, including the gap only when details are open");
+        Assert((gridOnly.Width, gridOnly.Columns, gridOnly.Rows, gridOnly.Y, gridOnly.Height) ==
+            (siteLayout.Width, siteLayout.Columns, siteLayout.Rows, siteLayout.Y, siteLayout.Height),
+            "Opening details should shift the grid without moving cards between rows");
+        Assert(siteLayout.X + siteLayout.Width + 10 + siteLayout.DetailWidth <= cw && siteLayout.Y + siteLayout.Height <= ch - BuildwrightWorkspaceDialog.BottomClearance &&
+            siteLayout.Columns >= 1 && siteLayout.Rows >= 1 && siteLayout.Y >= BuildwrightWorkspaceDialog.MenuClearance,
+            "Community rows should stay between the menu and shortcuts");
+    }
+    for (int columns = 1; columns <= 6; columns++)
+    {
+        var bar = new BuildwrightWorkspaceDialog.RowScroll();
+        bar.Clamp((43 + columns - 1) / columns, 3);
+        var visited = new HashSet<int>();
+        for (int row = 0; row <= bar.Maximum; row++)
+        for (int index = 0; index < Math.Min(columns * 3, 43 - row * columns); index++)
+        {
+            var (batch, slot) = BuildwrightWorkspaceDialog.CatalogSlot(row, columns, index);
+            int id = (batch - 1) * 18 + slot;
+            Assert(id == row * columns + index && slot is >= 0 and < 18, "Continuous catalog scroll must cross API batches in order");
+            visited.Add(id);
+        }
+        Assert(visited.Count == 43, "Last partial row must be reachable with every gallery width");
+    }
+    if (Environment.GetEnvironmentVariable("BUILDWRIGHT_TEST_COMMUNITY") == "1")
+    {
+        var site = CommunityCatalog.Search("", 1, default).GetAwaiter().GetResult();
+        var first = site.Items.First();
+        var result = CommunityCatalog.Search(first.Name, 1, default).GetAwaiter().GetResult();
+        Assert(result.Items.Any(i => i.Id == first.Id), "Search by published title");
+        var preview = CommunityCatalog.Preview(first, default).GetAwaiter().GetResult();
+        Assert(preview.Mesh.IndicesCount > 0 && preview.Pixels.Count > 0 &&
+            preview.Pixels[0].Length == preview.Atlases[0].Width * preview.Atlases[0].Height * 4,
+            "Public preview must include geometry and atlas data");
+        Console.WriteLine($"Discourse search and public BWPM/PNG preview passed for {first.Link}.");
+    }
     var loaded = codec.Read(vsbp);
     Assert(loaded.Metadata.Dimensions.X == 3 && loaded.Metadata.Dimensions.Z == 4, "VSBP metadata roundtrip failed");
     Assert(BlueprintInspector.FormatDependency(loaded.Metadata, "ChiselTools") == "ChiselTools@1.17.9" &&

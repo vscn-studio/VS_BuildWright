@@ -27,11 +27,6 @@ public sealed class BlueprintCodec : IBlueprintCodec
             throw new InvalidDataException($"Unsupported blueprint extension: {extension}");
 
         using var archive = ZipFile.OpenRead(path);
-        return ReadArchive(archive);
-    }
-
-    internal static BlueprintDocument ReadArchive(ZipArchive archive)
-    {
         var schematic = ReadJsonEntry(archive, SchematicEntry);
         var manifest = TryReadJsonEntry(archive, ManifestEntry);
         var doc = new BlueprintDocument { Schematic = schematic };

@@ -50,6 +50,16 @@ internal static class BlueprintPreviewExportSmoke
         }
 
         var atlases = mesh.Write(directory, Read);
+        var bytes = File.ReadAllBytes(Path.Combine(directory, "preview.mesh"));
+        var item = new CommunityItem(1, "Test", "", "", "", "", 0, 0, "",
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
+            atlases.Select(a => new CommunityAtlas(a.TextureId, a.File, a.Width, a.Height)).ToArray());
+        var decoded = CommunityCatalog.Decode(bytes, item);
+        Check(decoded.VerticesCount == 12 && decoded.IndicesCount == 24 && decoded.TextureIndices.SequenceEqual(new byte[] { 0, 0, 1, 0 }),
+            "Community cards must retain both atlas pages");
+        bytes[^1] ^= 1;
+        try { CommunityCatalog.Decode(bytes, item); throw new Exception("Expected checksum failure"); }
+        catch (InvalidDataException) { }
         var left = new SKRectI(4, 6, 7, 9);
         var right = new SKRectI(6, 6, 9, 9);
         Check(reads.SetEquals([(17, left), (17, right), (43, left)]), "Export read unused source texels.");
@@ -57,6 +67,12 @@ internal static class BlueprintPreviewExportSmoke
             atlases.All(a => a.Width * a.Height < width * height), "Used atlas order or compact dimensions were lost.");
         using var first = SKBitmap.Decode(Path.Combine(directory, atlases[0].File));
         using var second = SKBitmap.Decode(Path.Combine(directory, atlases[1].File));
+        var textureBytes = atlases.Select(atlas =>
+        {
+            using var bitmap = SKBitmap.Decode(Path.Combine(directory, atlas.File),
+                new SKImageInfo(atlas.Width, atlas.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+            return CommunityCatalog.AtlasPixels(bitmap);
+        }).ToArray();
         using (var stream = File.OpenRead(Path.Combine(directory, "preview.mesh")))
         using (var r = new BinaryReader(stream))
         {
@@ -80,6 +96,10 @@ internal static class BlueprintPreviewExportSmoke
                 var png = page == 0 ? first : second;
                 int x = (int)(uv[v].X * png.Width), y = png.Height - 1 - (int)(uv[v].Y * png.Height);
                 var expected = ColorAt(atlases[page].TextureId, texelX[original], texelY[original]);
+                int texel = ((int)(decoded.Uv[v * 2 + 1] * png.Height) * png.Width +
+                    (int)(decoded.Uv[v * 2] * png.Width)) * 4;
+                Check(textureBytes[page].AsSpan(texel, 4).SequenceEqual(new byte[] { expected.Red, expected.Green, expected.Blue, expected.Alpha }),
+                    "Community GPU upload must match the website's bottom-up atlas rows, including transparency");
                 Check(png.GetPixel(x, y) == expected, "The website's UV convention must recover the original RGBA texel.");
                 int outwardX = i / 6 == 1 ? (texelX[original] == 6 ? -1 : 1) : (texelX[original] == 4 ? -1 : 1);
                 int outwardY = texelY[original] == 6 ? 1 : -1;

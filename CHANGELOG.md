@@ -1,3 +1,21 @@
+# Buildwright 1.0.7
+
+## 中文
+
+- **蓝图库**。滚动浏览自动旋转的 3D 卡片，在选区预览下方命名并保存蓝图。右侧文件栏支持重命名。
+- **社区蓝图**。从顶部地球按钮打开社区，按名称或作者搜索。点选卡片后，网格和右侧详情一起居中。修复贴图上下颠倒导致的材质错位。游戏内只读取公开预览，完整详情可在网站查看。
+- **雕刻引导**。使用原版凿子或 QP Chisel Tools 时，可通过 16×16 正视图查看差异。绿框标出当前笔刷，白框建议下一步操作，黄框提醒可能误凿。准星扫过凹槽时，建议位置保持稳定。
+- **差异图例**。右下角图例随材料清单一起显示，根据对比模式和筛选条件解释缺失、多余、朝向及雕刻等标记。
+- **界面调整**。底部快捷栏上移，为原版警告留出空间。简化聊天提示，新增爱发电入口。
+
+## English
+
+- **Blueprint library.** Scroll through rotating 3D cards, name and save a selection below its preview, and rename files in the right panel.
+- **Community blueprints.** Open the globe menu to search by title or author. Selecting a card centers the grid and details together. Fixed incorrect texture mapping by matching the website’s atlas orientation. The game loads public previews only. Full details open on the website.
+- **Chisel guidance.** A 16×16 face view shows differences for vanilla chisels and QP Chisel Tools. Green marks the current brush, white suggests the next stroke, and yellow warns when a stroke could damage correct cells. Aiming across recesses keeps the suggested position stable.
+- **Comparison legend.** The lower-right legend follows the material checklist and explains missing blocks, extras, orientation and carving differences for the selected comparison mode and filter.
+- **Interface.** Raised the bottom shortcuts to clear game warnings, reduced chat messages and added an AFDIAN support link.
+
 # Buildwright 1.0.6
 
 ## 中文

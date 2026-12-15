@@ -2,7 +2,7 @@
 
 Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建造进度模组。客户端提供蓝图管理、投影和模型导出，服务端组件负责需要服务器权限的世界操作。
 
-当前开源版本：`1.0.6`。[更新日志](CHANGELOG.md)
+当前开源版本：`1.0.7`。[更新日志](CHANGELOG.md)
 
 ## 功能
 
@@ -22,8 +22,8 @@ Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建�
 
 Release 构建会生成可用于 Vintage Story 1.22–1.23-pre.1 的共用包：
 
-- `artifacts/buildwright-1.0.6.zip`：放入客户端 `Mods` 目录。
-- `artifacts/buildwrightserver-1.0.6.zip`：放入服务器 `Mods` 目录；单人游戏也需要服务端组件。
+- `artifacts/buildwright-1.0.7.zip`：放入客户端 `Mods` 目录。
+- `artifacts/buildwrightserver-1.0.7.zip`：放入服务器 `Mods` 目录；单人游戏也需要服务端组件。
 
 不要把两个 ZIP 解压到同一个目录，也不要同时保留同一 modid 的旧包。
 
@@ -41,7 +41,7 @@ dotnet build -c Release --no-restore -p:VINTAGE_STORY=$env:VINTAGE_STORY
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.6
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.7
 ```
 
 Blockbench 插件 v0.12.4 可以直接从导出目录解析插件 JSON 使用的原版纹理。开发分支 `60e9c10` 根据 Shape 文件的目录推断无前缀的纹理属于哪个资源域，因此下面的测试将生存模式样例放在 `assets/survival/shapes/`。需要在任意目录打开带材质的工程时，可使用编辑器导出的 `.bbmodel`。

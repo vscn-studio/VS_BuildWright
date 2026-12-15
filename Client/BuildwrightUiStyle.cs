@@ -21,7 +21,7 @@ internal static class BuildwrightUiStyle
             // while staying inside its embossed border at every GUI scale.
             icons.CustomIcons[key] = (ctx, x, y, width, height, color) =>
             {
-                float extra = Math.Min(width, height) * 0.14f;
+                float extra = Math.Min(width, height) * (name is "wireframe-globe" or "afdian" ? .24f : .14f);
                 draw(ctx, x - (int)(extra / 2), y - (int)(extra / 2), width + extra, height + extra, color);
             };
         }

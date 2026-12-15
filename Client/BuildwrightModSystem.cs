@@ -83,7 +83,7 @@ public sealed class BuildwrightModSystem : ModSystem
         selectionRenderer = new BuildwrightSelectionRenderer(api);
         if (ShouldShowControlHud()) controlHud.TryOpen();
         controlHudTickListener = api.Event.RegisterGameTickListener(OnControlHudTick, 100);
-        api.Logger.Notification("[buildwright] Buildwright 1.0.6 ready (client)");
+        api.Logger.Notification("[buildwright] Buildwright 1.0.7 ready (client)");
     }
 
     private void OnControlHudTick(float dt)
@@ -1693,9 +1693,6 @@ public sealed class BuildwrightModSystem : ModSystem
 
     internal BlueprintDocument CaptureSelection() =>
         RegionCapture.Capture(capi!.World, selection.Min!, selection.Max!, selection.Anchor!, selection.AnchorFace);
-
-    internal string SaveCommunityBlueprint(BlueprintDocument document, string name) =>
-        repository!.SaveInFolder(document, name, "");
 
     internal BlueprintDocument ReadLibraryPreview(string path) => repository!.LoadPath(path);
 

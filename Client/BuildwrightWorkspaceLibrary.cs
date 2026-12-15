@@ -79,7 +79,7 @@ internal sealed partial class BuildwrightWorkspaceDialog
             ScrollTo(scroll, scroll.Offset - Math.Sign(amount));
             args.SetHandled(true);
         }
-        else if (Page is not (BuildwrightWorkspacePage.Library or BuildwrightWorkspacePage.Blueprints))
+        else if (Page is not (BuildwrightWorkspacePage.Library or BuildwrightWorkspacePage.Blueprints or BuildwrightWorkspacePage.Community))
             base.OnMouseWheel(args);
     }
 
@@ -161,8 +161,8 @@ internal sealed partial class BuildwrightWorkspaceDialog
 
     internal static GalleryLayout LibraryLayout(int screenWidth, int screenHeight, int sideX)
     {
-        int height = Math.Clamp(screenHeight - 232, 256, 584);
-        int y = Math.Max(68, Math.Min((screenHeight - height) / 2, screenHeight - 164 - height));
+        int height = Math.Clamp(screenHeight - MenuClearance - BottomClearance, 206, 584);
+        int y = Math.Max(MenuClearance, Math.Min((screenHeight - height) / 2, screenHeight - BottomClearance - height));
         int available = Math.Clamp(sideX - 20, 290, 1000);
         int columns = Math.Clamp((available - 44) / 154 - 1, 1, 5);
         int cardWidth = (available - 44) / (columns + 1) - 8;
@@ -170,7 +170,7 @@ internal sealed partial class BuildwrightWorkspaceDialog
         int x = Math.Clamp((screenWidth - width) / 2, 10, Math.Max(10, sideX - width - 10));
         int top = columns == 1 ? 86 : 48;
         int rows = Math.Clamp((height - top - 8) / 145, 1, 3);
-        int cardHeight = Math.Min(height - 184, (height - top - 8) / rows - 32);
+        int cardHeight = Math.Min(height - (height < 256 ? 134 : 184), (height - top - 8) / rows - 32);
         return new(x, y, width, height, cardWidth, cardHeight, columns, rows, top);
     }
 
@@ -236,8 +236,11 @@ internal sealed partial class BuildwrightWorkspaceDialog
             Caption(c, state.HasSelection ? L("ui.library.large-selection") : W("selection-empty"), 0,
                 48 + height / 2 - 10, width);
         }
-        Input(c, 56 + height, 0, width, W("blueprint-name"), selectionName, value => selectionName = value);
-        Button(c, 94 + height, 0, width, W("save"), () => SaveSelection(directory));
+        bool compact = layout.Height < 256;
+        int inputY = (compact ? 52 : 56) + height;
+        Input(c, inputY, 0, compact ? width - 38 : width, W("blueprint-name"), selectionName, value => selectionName = value);
+        if (compact) Icon(c, width - 20, inputY, "save", W("save"), () => SaveSelection(directory));
+        else Button(c, 94 + height, 0, width, W("save"), () => SaveSelection(directory));
         int y = layout.Height - 44;
         Input(c, y, 0, width - 38, L("ui.library.new-folder"), folder, value => folder = value);
         Icon(c, width - 20, y, "full-folder", L("ui.library.new-folder"), () =>
@@ -335,7 +338,8 @@ internal sealed partial class BuildwrightWorkspaceDialog
         {
             if (item.Renderer == null && item.Message == null && !allowPreviewLoad) return;
             if (item.Renderer == null && item.Message == null) allowPreviewLoad = false;
-            item.Draw(capi, box, load);
+            if (item.Renderer == null && item.Message == null) item.Load(capi, renderer => renderer.Load(capi, load()));
+            item.Render(capi, box);
             c.GetDynamicText(id).SetNewText(item.Message ?? "");
         }), "preview-" + id);
         c.AddDynamicText("…", BuildwrightUiStyle.DetailFont().WithOrientation(EnumTextOrientation.Center), statusBox, id);
@@ -364,23 +368,34 @@ internal sealed partial class BuildwrightWorkspaceDialog
         internal BlueprintPreviewRenderer? Renderer;
         internal string? Message;
         private long lastDraw;
-        public void Draw(ICoreClientAPI api, ElementBounds box, Func<BlueprintDocument> load)
+        public void Load(ICoreClientAPI api, Action<BlueprintPreviewRenderer> load)
         {
             try
             {
-                if (Message != null) return;
-                if (Renderer == null)
-                {
-                    Renderer = new BlueprintPreviewRenderer();
-                    Renderer.Load(api, load());
-                    if (Renderer.Empty) { Message = L("ui.library.empty-model"); return; }
-                }
+                Renderer = new BlueprintPreviewRenderer();
+                load(Renderer);
+                if (Renderer.Empty) Message = L("ui.library.empty-model");
+            }
+            catch (Exception ex)
+            {
+                api.Logger.Warning("[buildwright] Preview failed: {0}", ex);
+                Message = L("ui.library.no-preview");
+                Dispose();
+            }
+        }
+
+        public void Render(ICoreClientAPI api, ElementBounds box, int minSize = 0)
+        {
+            if (Renderer == null || Message != null) return;
+            try
+            {
                 long now = api.ElapsedMilliseconds;
                 if (Renderer.Texture == 0 || now - lastDraw >= 40)
                 {
                     lastDraw = now;
-                    Renderer.Render(Math.Clamp((int)box.OuterWidth * 2, 1, 1024),
-                        Math.Clamp((int)box.OuterHeight * 2, 1, 1024), .72f + (now % 20000) * MathF.Tau / 20000);
+                    int minimum = Math.Clamp((int)GuiElement.scaled(minSize) * 2, 1, 1024);
+                    Renderer.Render(Math.Clamp((int)box.OuterWidth * 2, minimum, 1024),
+                        Math.Clamp((int)box.OuterHeight * 2, minimum, 1024), .72f + (now % 20000) * MathF.Tau / 20000);
                 }
                 api.Render.Render2DTexture(Renderer.Texture, box);
             }

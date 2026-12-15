@@ -20,6 +20,11 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     private BuildwrightWorkspaceState state = new();
     private int sectionIndex;
     private const int Width = 296, Step = 38, ButtonSize = 32;
+    // HudIngameError occupies the center strip 130–160 GUI units above the bottom.
+    internal const int ShortcutOffset = 168, ShortcutHeight = ButtonSize + 8;
+    internal const int BottomClearance = ShortcutOffset + ShortcutHeight + 8;
+    private const int MenuTop = 8, MenuHeight = 52;
+    internal const int MenuClearance = MenuTop + MenuHeight + 8;
     private readonly List<Action<GuiComposer, int>> rows = [];
     private readonly List<Action> restoreInputs = [];
     internal BuildwrightWorkspacePage Page { get; private set; }
@@ -49,7 +54,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     {
         if (Confirming) return;
         if (page == BuildwrightWorkspacePage.Region && !owner.IsCreativeMode) page = BuildwrightWorkspacePage.Selection;
-        if (page != BuildwrightWorkspacePage.Community) CloseCommunity();
+        if (page != BuildwrightWorkspacePage.Community && Page == BuildwrightWorkspacePage.Community) CloseCommunity();
         Page = page;
         sectionIndex = fileScroll.Offset = 0;
         SetPlayerControl(false);
@@ -95,9 +100,9 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
 
     public override void OnKeyDown(KeyEvent args)
     {
-        if (Page == BuildwrightWorkspacePage.Community && EditingText && args.KeyCode == (int)Vintagestory.API.Common.GlKeys.Enter)
+        if (Page == BuildwrightWorkspacePage.Community && EditingText && args.KeyCode == (int)GlKeys.Enter)
         {
-            FindCommunity(1, communityQuery);
+            FindCommunity(communityQuery);
             args.Handled = true;
             return;
         }
@@ -195,6 +200,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
             foreach (var hud in obstacles[..count])
                 if (hud.Right > x && hud.Bottom + 10 + 48 + 3 * Step <= h - 8) y = Math.Max(y, hud.Bottom + 10);
             int bottom = legend.IsEmpty ? h - 8 : legend.Top - 10;
+            if (x < w / 2 + 180) bottom = Math.Min(bottom, h - BottomClearance);
             return (x, y, Math.Max(3, (bottom - 48 - y) / Step));
         }
         return layout;
@@ -208,7 +214,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
         // Try the right edge first. On short screens try beside the minimap.
         while (true)
         {
-            int bottom = height - (x >= width / 2 + 180 ? 108 : 168);
+            int bottom = height - (x >= width / 2 + 180 ? 108 : BottomClearance);
             int bestY = top, available = 0, nextX = x;
             for (int i = -1; i < obstacles.Length; i++)
             {
@@ -236,11 +242,9 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
         viewport = Viewport;
         state = owner.GetWorkspaceState();
         creative = owner.IsCreativeMode;
-        if (Page == BuildwrightWorkspacePage.Community && !Confirming)
-        {
-            if (Composers["library"] != null) ClearLibrary();
-        }
-        else if (Page != BuildwrightWorkspacePage.Library || Confirming) ClearLibrary();
+        Composers["community-info"]?.Dispose();
+        Composers.Remove("community-info");
+        if (Page != BuildwrightWorkspacePage.Library || Confirming) ClearLibrary();
         bool files = !Confirming && Page is BuildwrightWorkspacePage.Library or BuildwrightWorkspacePage.Blueprints;
         if (!files || resized) fileScroll.Bar = null;
         if (resized || Confirming) ClearComposers();
@@ -314,7 +318,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     {
         int count = creative ? Menu.Length : Menu.Length - 1;
         const int stride = 42;
-        var c = Panel("menu", EnumDialogArea.CenterTop, 0, 8, 70 + count * stride, 52);
+        var c = Panel("menu", EnumDialogArea.CenterTop, 0, MenuTop, 70 + (count + 1) * stride, MenuHeight);
         int x = 6;
         foreach (var item in Menu.Take(count))
         {
@@ -322,6 +326,8 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
             Icon(c, x + (stride - 36) / 2, 8, item.Icon, hint, () => ShowPage(item.Page), Page == item.Page, 36);
             x += stride;
         }
+        Icon(c, x + 3, 8, "afdian", L("ui.afdian"), () => capi.Gui.OpenLink("https://afdian.com/a/vscn-studio"), false, 36);
+        x += stride;
         Icon(c, x + 15, 8, "cancel", Shortcut(W("close"), "library"), CloseAfterClick, false, 36);
         Composers["menu"] = c.Compose(false);
     }
@@ -334,15 +340,15 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
 
     private void ComposeShortcuts()
     {
-        var c = Panel("shortcuts", EnumDialogArea.CenterBottom, 0, -108, 336, 48);
-        Icon(c, 8, 8, playerControl ? "player" : "arrow-cursor", Shortcut(W("control"), "player-control"), owner.TogglePlayerControl, playerControl);
-        Icon(c, 54, 8, state.GhostLocked ? "crosshair" : "plain-padlock", Shortcut(W(state.GhostLocked ? "dock.unlock" : "dock.lock"), "place"), owner.WorkspaceTogglePlacement, state.GhostLocked);
-        Icon(c, 92, 8, "anticlockwise-rotation", W("rotate-left"), () => owner.WorkspaceRotate(-1));
-        Icon(c, 130, 8, "clockwise-rotation", Shortcut(W("rotate-right"), "rotate"), () => owner.WorkspaceRotate(1));
-        Icon(c, 168, 8, "mirror-mirror", Shortcut(W("mirror"), "mirror"), owner.WorkspaceCycleMirror, state.Mirror != MirrorAxis.None);
-        Icon(c, 214, 8, "layer-down", Shortcut(W("layer-down"), "layer-down"), () => owner.WorkspaceAdjustLayer(-1));
-        Icon(c, 252, 8, "layer-up", Shortcut(W("layer-up"), "layer-up"), () => owner.WorkspaceAdjustLayer(1));
-        Icon(c, 296, 8, "progress", Shortcut(W("toggle-hud"), "checklist"), owner.WorkspaceToggleHud);
+        var c = Panel("shortcuts", EnumDialogArea.CenterBottom, 0, -ShortcutOffset, 336, ShortcutHeight);
+        Icon(c, 8, 4, playerControl ? "player" : "arrow-cursor", Shortcut(W("control"), "player-control"), owner.TogglePlayerControl, playerControl);
+        Icon(c, 54, 4, state.GhostLocked ? "crosshair" : "plain-padlock", Shortcut(W(state.GhostLocked ? "dock.unlock" : "dock.lock"), "place"), owner.WorkspaceTogglePlacement, state.GhostLocked);
+        Icon(c, 92, 4, "anticlockwise-rotation", W("rotate-left"), () => owner.WorkspaceRotate(-1));
+        Icon(c, 130, 4, "clockwise-rotation", Shortcut(W("rotate-right"), "rotate"), () => owner.WorkspaceRotate(1));
+        Icon(c, 168, 4, "mirror-mirror", Shortcut(W("mirror"), "mirror"), owner.WorkspaceCycleMirror, state.Mirror != MirrorAxis.None);
+        Icon(c, 214, 4, "layer-down", Shortcut(W("layer-down"), "layer-down"), () => owner.WorkspaceAdjustLayer(-1));
+        Icon(c, 252, 4, "layer-up", Shortcut(W("layer-up"), "layer-up"), () => owner.WorkspaceAdjustLayer(1));
+        Icon(c, 296, 4, "progress", Shortcut(W("toggle-hud"), "checklist"), owner.WorkspaceToggleHud);
         Composers["shortcuts"] = c.Compose(false);
     }
 
