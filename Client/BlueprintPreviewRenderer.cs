@@ -16,7 +16,7 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
     private readonly record struct Batch(int Texture, int Start, int Count);
     private readonly List<Batch> batches = [];
     private readonly List<int> ownedTextures = [];
-    private int program, vao, vertexBuffer, indexBuffer, framebuffer, texture, depth;
+    private int program, vao, vertexBuffer, indexBuffer, framebuffer, texture, opaqueTexture, depth;
     private int width, height;
     private Vector3 center;
     private float radius;
@@ -28,7 +28,19 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
         var schematic = MeshSchematic(document);
         using var state = new PreviewGlState();
         EnsureProgram();
-        Upload(visit => BuildwrightGhostMesh.VisitEditorCells(api, schematic, document, visit));
+        var missing = new Dictionary<int, int>();
+        Upload(visit => BuildwrightGhostMesh.VisitEditorCells(api, schematic, document, (packed, id, mesh) =>
+        {
+            if (mesh == null) missing[id] = missing.GetValueOrDefault(id) + 1;
+            else visit(packed, mesh);
+        }));
+        if (missing.Count > 0)
+        {
+            var examples = missing.OrderByDescending(pair => pair.Value).Take(8)
+                .Select(pair => $"{schematic.BlockCodes.GetValueOrDefault(pair.Key)?.ToString() ?? $"#{pair.Key}"} × {pair.Value}");
+            api.Logger.Warning("[buildwright] Preview {0} skipped {1} cells without meshes ({2})",
+                document.Metadata.Name, missing.Values.Sum(), string.Join(", ", examples));
+        }
     }
 
     internal void LoadCommunity(CommunityPreview preview)
@@ -50,7 +62,7 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
             GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
         }
         preview.Mesh.TextureIds = ownedTextures.ToArray();
-        Upload(visit => visit(0, 0, preview.Mesh));
+        Upload(visit => visit(0, preview.Mesh));
     }
 
     public void Render(int w, int h, float yaw)
@@ -85,20 +97,19 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
         };
     }
 
-    private unsafe void Upload(Action<Action<uint, int, MeshData?>> visit)
+    private unsafe void Upload(Action<Action<uint, MeshData>> visit)
     {
         var vertices = new List<Vertex>();
         var indices = new Dictionary<int, List<int>>();
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
         batches.Clear();
-        var fallback = CubeMeshUtil.GetCube(.5f, .5f, new Vintagestory.API.MathTools.Vec3f(.5f, .5f, .5f));
-        visit((packed, id, mesh) =>
+        visit((packed, mesh) =>
         {
+            // Empty helpers and unavailable models have no visible extent in the thumbnail.
+            if (mesh is not { VerticesCount: > 0, IndicesCount: > 0, IndicesPerFace: > 0 }) return;
             var cell = BlueprintCell.From(BlueprintEditor.Unpack(packed));
             var offset = new Vector3(cell.X, cell.Y, cell.Z);
-            bool placeholder = mesh == null;
-            mesh ??= fallback;
             if (vertices.Count + mesh.VerticesCount > 1_000_000)
                 throw new InvalidDataException("Model exceeds thumbnail vertex budget.");
             int start = vertices.Count;
@@ -106,7 +117,7 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
             {
                 var p = offset + new Vector3(mesh.xyz[i * 3], mesh.xyz[i * 3 + 1], mesh.xyz[i * 3 + 2]);
                 var uv = mesh.Uv == null ? default : new Vector2(mesh.Uv[i * 2], mesh.Uv[i * 2 + 1]);
-                uint color = placeholder ? 0xffbb59dd : mesh.Rgba == null ? uint.MaxValue : BitConverter.ToUInt32(mesh.Rgba, i * 4);
+                uint color = mesh.Rgba == null ? uint.MaxValue : BitConverter.ToUInt32(mesh.Rgba, i * 4);
                 vertices.Add(new(p, uv, color));
                 min = Vector3.Min(min, p);
                 max = Vector3.Max(max, p);
@@ -115,14 +126,13 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
             {
                 int face = i / mesh.IndicesPerFace;
                 int atlas = 0;
-                if (!placeholder && mesh.TextureIds is { Length: > 0 })
+                if (mesh.TextureIds is { Length: > 0 })
                     atlas = face < mesh.TextureIndicesCount ? mesh.TextureIds[mesh.TextureIndices[face]] : mesh.TextureIds[0];
                 if (!indices.TryGetValue(atlas, out var list)) indices[atlas] = list = [];
                 int end = Math.Min(i + mesh.IndicesPerFace, mesh.IndicesCount);
                 for (int k = i; k < end; k++) list.Add(start + mesh.Indices[k]);
             }
         });
-        fallback.Dispose();
         if (vertices.Count == 0) return;
         center = (min + max) * .5f;
         radius = Math.Max(.6f, (max - min).Length() * .5f);
@@ -145,7 +155,7 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
 
     private void Draw(float yaw)
     {
-        GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, framebuffer);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer);
         GL.Viewport(0, 0, width, height);
         GL.Disable(EnableCap.ScissorTest);
         GL.Disable(EnableCap.Blend);
@@ -171,8 +181,26 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
         GL.Uniform1(GL.GetUniformLocation(program, "depthRange"), radius + 2);
         GL.Uniform2(GL.GetUniformLocation(program, "scale"), scale.X, scale.Y);
         GL.Uniform1(GL.GetUniformLocation(program, "atlas"), 0);
+        GL.Uniform1(GL.GetUniformLocation(program, "opaqueScene"), 1);
         GL.BindSampler(0, 0);
+        GL.BindSampler(1, 0);
         GL.BindVertexArray(vao);
+        // A pane has a front and a back face, often with more panes behind it.
+        // Composite the nearest translucent surface over a stable opaque image.
+        // Depth testing then works independently of atlas and face order.
+        GL.ActiveTexture(TextureUnit.Texture1);
+        GL.BindTexture(TextureTarget.Texture2D, opaqueTexture);
+        GL.ActiveTexture(TextureUnit.Texture0);
+        DrawBatches(0);
+        GL.ActiveTexture(TextureUnit.Texture1);
+        GL.CopyTexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, 0, 0, width, height);
+        GL.ActiveTexture(TextureUnit.Texture0);
+        DrawBatches(1);
+    }
+
+    private void DrawBatches(int translucent)
+    {
+        GL.Uniform1(GL.GetUniformLocation(program, "translucent"), translucent);
         foreach (var batch in batches)
         {
             GL.BindTexture(TextureTarget.Texture2D, batch.Texture);
@@ -185,17 +213,20 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
     {
         if (framebuffer == 0)
         {
-            framebuffer = GL.GenFramebuffer(); texture = GL.GenTexture();
+            framebuffer = GL.GenFramebuffer(); texture = GL.GenTexture(); opaqueTexture = GL.GenTexture();
             depth = GL.GenRenderbuffer();
         }
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer);
         GL.BindBuffer(BufferTarget.PixelUnpackBuffer, 0);
-        GL.BindTexture(TextureTarget.Texture2D, texture);
-        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, w, h, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
-        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
-        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
-        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
-        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+        foreach (int id in new[] { texture, opaqueTexture })
+        {
+            GL.BindTexture(TextureTarget.Texture2D, id);
+            GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, w, h, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+        }
         GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, texture, 0);
         void Attach(int buffer, RenderbufferStorage format, FramebufferAttachment attachment)
         {
@@ -233,14 +264,20 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
         const string fragmentSource = """
             #version 330 core
             in vec3 pos; in vec2 texcoord; in vec4 tint;
-            uniform sampler2D atlas; uniform int textured;
+            uniform sampler2D atlas, opaqueScene;
+            uniform int textured, translucent;
             layout(location=0) out vec4 color;
             void main() {
                 vec4 c = tint;
                 if (textured != 0) c *= texture(atlas, texcoord);
-                if (c.a < .05) discard;
+                if (c.a < .05 || (c.a < .995) != (translucent != 0)) discard;
                 vec3 n = normalize(cross(dFdy(pos), dFdx(pos)));
                 color = vec4(c.rgb * (.72 + .28 * dot(n, normalize(vec3(.4,.9,.6)))), c.a);
+                if (translucent != 0) {
+                    vec4 background = texelFetch(opaqueScene, ivec2(gl_FragCoord.xy), 0);
+                    float behind = background.a * (1.0 - c.a);
+                    color = vec4((color.rgb * c.a + background.rgb * behind) / (c.a + behind), c.a + behind);
+                }
             }
             """;
         int vs = 0, fs = 0;
@@ -284,8 +321,9 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
         if (indexBuffer != 0) GL.DeleteBuffer(indexBuffer);
         if (framebuffer != 0) GL.DeleteFramebuffer(framebuffer);
         if (texture != 0) GL.DeleteTexture(texture);
+        if (opaqueTexture != 0) GL.DeleteTexture(opaqueTexture);
         if (depth != 0) GL.DeleteRenderbuffer(depth);
-        program = vao = vertexBuffer = indexBuffer = framebuffer = texture = depth = 0;
+        program = vao = vertexBuffer = indexBuffer = framebuffer = texture = opaqueTexture = depth = 0;
         width = height = 0; batches.Clear();
     }
 
@@ -302,10 +340,12 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
         private readonly bool blend = GL.IsEnabled(EnableCap.Blend), scissor = GL.IsEnabled(EnableCap.ScissorTest);
         private readonly int[] viewport = new int[4];
         private readonly bool[] colors = new bool[4];
-        private readonly int tex, sampler;
+        private readonly int tex, sampler, tex1, sampler1;
         public PreviewGlState()
         {
             GL.GetInteger(GetPName.Viewport, viewport); GL.GetBoolean(GetPName.ColorWritemask, colors);
+            GL.ActiveTexture(TextureUnit.Texture1);
+            tex1 = GL.GetInteger(GetPName.TextureBinding2D); sampler1 = GL.GetInteger(GetPName.SamplerBinding);
             GL.ActiveTexture(TextureUnit.Texture0);
             tex = GL.GetInteger(GetPName.TextureBinding2D); sampler = GL.GetInteger(GetPName.SamplerBinding);
         }
@@ -315,6 +355,7 @@ internal sealed class BlueprintPreviewRenderer : IDisposable
             GL.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
             GL.UseProgram(shader); GL.BindVertexArray(vao); GL.BindBuffer(BufferTarget.ArrayBuffer, buffer);
             GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, rb); GL.BindBuffer(BufferTarget.PixelUnpackBuffer, unpack);
+            GL.ActiveTexture(TextureUnit.Texture1); GL.BindTexture(TextureTarget.Texture2D, tex1); GL.BindSampler(1, sampler1);
             GL.ActiveTexture(TextureUnit.Texture0); GL.BindTexture(TextureTarget.Texture2D, tex); GL.BindSampler(0, sampler);
             GL.ActiveTexture((TextureUnit)unit);
             GL.DepthFunc((DepthFunction)depthFunc); GL.DepthMask(depthMask);

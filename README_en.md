@@ -2,7 +2,7 @@
 
 Buildwright is a blueprint, projection, and build-progress mod for Vintage Story 1.22–1.23-pre.1. The client manages blueprints, projections, and model exports; the companion server component performs world operations that require server authority.
 
-Current open-source version: `1.0.7`. [Release notes](CHANGELOG.md)
+Current open-source version: `1.0.8`. [Release notes](CHANGELOG.md)
 
 ## Features
 
@@ -10,6 +10,7 @@ Current open-source version: `1.0.7`. [Release notes](CHANGELOG.md)
 - Blueprint library and file tools with backups, copies, templates, metadata, and version diagnostics.
 - Press B to open the workbench. Choose tools from the top menu, adjust them in the right panel, and use the buttons above the hotbar to lock, rotate, mirror or change layers. Hover for details and press V to toggle player control.
 - Ghost projection with movement, auto-facing, locking, rotation, mirroring, layers, clipping, opacity, and player-relative movement.
+- The workbench auto-place toggle matches the aimed projection cell against held, hotbar, and backpack blocks, then uses native placement.
 - Full, Missing, Wrong, and Difference display modes with Loose, Medium, and Strict matching.
 - BlockEntity and Chisel diff checks, wrong-cell highlighting, material requirements, and build-progress HUDs.
 - Ghost meshes support VS Roofing 2.1.1 dynamic roofs, vanilla trapdoor materials, open/closed states and mounting orientations, and container types with full saved rotation angles.
@@ -22,8 +23,10 @@ Current open-source version: `1.0.7`. [Release notes](CHANGELOG.md)
 
 A Release build produces packages for Vintage Story 1.22–1.23-pre.1:
 
-- `artifacts/buildwright-1.0.7.zip` for the client `Mods` directory.
-- `artifacts/buildwrightserver-1.0.7.zip` for the server `Mods` directory. The server package is also required in single-player.
+- `artifacts/buildwright-1.0.8.zip` for the client `Mods` directory.
+- Install `artifacts/buildwrightserver-1.0.8.zip` for server-assisted bulk world operations, including in single-player.
+
+Projection auto-placement only needs the client mod. Enable the cube with a downward arrow on the bottom workbench toolbar, then right-click a projected block within reach. Each click places one block. Survival players need matching materials and permission to build at that location.
 
 Do not extract both ZIPs into one directory, and remove older packages with the same mod id before installing an update.
 
@@ -41,7 +44,7 @@ dotnet build -c Release --no-restore -p:VINTAGE_STORY=$env:VINTAGE_STORY
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.7
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.8
 ```
 
 The Vintage Story Blockbench plugin at v0.12.4 resolves vanilla textures from an exported plugin JSON file. Development revision `60e9c10` infers the domain of unprefixed textures from the Shape file's directory, so the check below places the survival fixtures in `assets/survival/shapes/`. The `.bbmodel` export embeds textures and can be opened from any directory.

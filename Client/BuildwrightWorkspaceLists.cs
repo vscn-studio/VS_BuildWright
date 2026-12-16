@@ -133,8 +133,10 @@ internal sealed partial class BuildwrightWorkspaceDialog
         });
         ListRows(materials, Math.Min(14, capacity - 2), materialPage, i => materialPage = i, item =>
         {
-            string name = item.DisplayCode.Length == 0 ? item.Code : item.DisplayCode;
-            string tip = name + "\n" + L("ui.materials.summary", item.Completed, item.Required, item.Missing);
+            string code = item.DisplayCode.Length == 0 ? item.Code : item.DisplayCode;
+            string name = owner.GetMaterialDisplayName(item);
+            string tip = (name == code ? code : name + "\n" + code) + "\n" +
+                L("ui.materials.summary", item.Completed, item.Required, item.Missing);
             rows.Add((c, y) =>
             {
                 Label(c, y, name, 0, 176, tip);

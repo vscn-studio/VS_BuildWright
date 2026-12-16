@@ -1,6 +1,8 @@
-# Buildwright 1.0.7
+# Buildwright 1.0.8
 
 ## 中文
+
+- **投影自动放置**。在工作台底部按钮栏新增可切换的自动放置按钮。启用后，右键准星指向的投影方块会从当前手持物品、快捷栏或背包中匹配材料，再走游戏原生放置流程。空手时会将匹配物品切换到当前快捷栏槽位。该功能仅在客户端实现，不再添加放置快捷键。
 
 - **蓝图库**。滚动浏览自动旋转的 3D 卡片，在选区预览下方命名并保存蓝图。右侧文件栏支持重命名。
 - **社区蓝图**。从顶部地球按钮打开社区，按名称或作者搜索。点选卡片后，网格和右侧详情一起居中。修复贴图上下颠倒导致的材质错位。游戏内只读取公开预览，完整详情可在网站查看。
@@ -9,6 +11,8 @@
 - **界面调整**。底部快捷栏上移，为原版警告留出空间。简化聊天提示，新增爱发电入口。
 
 ## English
+
+- **Projection auto-placement.** Added a toggle to the workbench shortcut bar. When enabled, right-clicking an aimed projection cell matches a block from the held item, hotbar, or backpack, then uses native block placement. Empty hands switch a matching item into the active hotbar slot. This is client-side and uses a button instead of a placement hotkey.
 
 - **Blueprint library.** Scroll through rotating 3D cards, name and save a selection below its preview, and rename files in the right panel.
 - **Community blueprints.** Open the globe menu to search by title or author. Selecting a card centers the grid and details together. Fixed incorrect texture mapping by matching the website’s atlas orientation. The game loads public previews only. Full details open on the website.

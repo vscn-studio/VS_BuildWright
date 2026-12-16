@@ -20,6 +20,11 @@ internal sealed class BuildwrightTracker : IDisposable
     private readonly MatchingMode mode;
     private readonly List<(Int3 Position, string? ExpectedCode)> expected = new();
     private readonly List<(Int3 Position, string? ExpectedCode)> expectedFluids = new();
+    private readonly List<(Int3 Position, string Code, int Count)> groundMaterials = new();
+    private readonly Dictionary<string, ItemStack> materialIcons = new(StringComparer.OrdinalIgnoreCase);
+    internal ItemStack? MaterialPreview(string code) => materialIcons.GetValueOrDefault(code);
+    internal ItemStack MaterialStack(Block block) =>
+        BlockEntityCapture.CreateDisplayStack(capi, block, schematic, ResolveExpectedCode);
     private readonly Dictionary<(int X, int Y, int Z), string> expectedCodesByWorld = new();
     private readonly Dictionary<(int X, int Y, int Z), string> expectedEntities = new();
     private readonly Dictionary<(int X, int Y, int Z), ChiselVoxelData> expectedChisel = new();
@@ -88,7 +93,8 @@ internal sealed class BuildwrightTracker : IDisposable
         diffOutlineRenderer = new BuildwrightDiffOutlineRenderer(capi);
         dimensions = new Int3(schematic.SizeX, schematic.SizeY, schematic.SizeZ);
         BuildExpected();
-        requiredMaterials = MaterialCounter.CountRequired(expected.Concat(expectedFluids).Select(item => item.ExpectedCode), mode);
+        requiredMaterials = MaterialCounter.CountStacks(expected.Concat(expectedFluids).Select(item => (item.ExpectedCode, 1))
+            .Concat(groundMaterials.Select(item => ((string?)item.Code, item.Count))), mode);
         foreach (var data in Carvings(chiselData ?? []))
         {
             var world = BlueprintTransforms.CellToWorld(data.Position, anchorOffset,
@@ -219,6 +225,30 @@ internal sealed class BuildwrightTracker : IDisposable
             var world = BlueprintTransforms.CellToWorld(local, anchorOffset,
                 new Int3(origin.X, origin.Y, origin.Z), rotation, mirror);
             var expectedCode = ResolveExpectedCode(code);
+            if (code.Domain == "game" && code.Path == "groundstorage" &&
+                schematic.BlockEntities.TryGetValue(packed, out var storage))
+            {
+                foreach (var (_, stack, storedCode) in BlockEntityCapture.StoredStacks(schematic, BlockEntityCapture.Decode(storage)))
+                {
+                    string key = storedCode.ToString();
+                    groundMaterials.Add((world, key, stack.StackSize));
+                    // Keep attributes such as Toolsmith's modular parts on the display stack.
+                    if (materialIcons.ContainsKey(key)) continue;
+                    CollectibleObject? collectible = stack.Class == EnumItemClass.Item
+                        ? capi.World.GetItem(storedCode) : capi.World.GetBlock(storedCode);
+                    if (collectible is { Id: > 0, IsMissing: false })
+                        materialIcons[key] = new ItemStack(collectible) { Attributes = stack.Attributes.Clone() };
+                }
+            }
+            if (BlockEntityCapture.IsChiseledChest(code) && !materialIcons.ContainsKey(expectedCode)
+                && schematic.BlockEntities.TryGetValue(packed, out var payload)
+                && BlockEntityCapture.ReadChestCover(code, BlockEntityCapture.Decode(payload)) is { } cover
+                && capi.World.GetBlock(new AssetLocation("game:chiseledblock")) is { Id: > 0 } micro)
+            {
+                var stack = new ItemStack(micro);
+                MaterialIcon.ApplyChiselPreview(stack, BlockEntityCapture.ResolveChiselBlockIds(capi, schematic, cover));
+                materialIcons[expectedCode] = stack;
+            }
             if (block?.ForFluidsLayer == true) expectedFluids.Add((world, expectedCode));
             else
             {
@@ -531,9 +561,11 @@ internal sealed class BuildwrightTracker : IDisposable
             var key = MaterialCounter.Key(match.Key, mode);
             completedByCode[key] = completedByCode.GetValueOrDefault(key) + match.Value;
         }
-        foreach (var row in rows)
+        foreach (var (position, code, count) in groundMaterials)
         {
-            row.Completed = Math.Min(row.Required, completedByCode.GetValueOrDefault(row.Code));
+            if (!Current.MatchedPositions.Contains((position.X, position.Y, position.Z))) continue;
+            var key = MaterialCounter.Key(code, mode);
+            completedByCode[key] = (int)Math.Min(int.MaxValue, (long)completedByCode.GetValueOrDefault(key) + count);
         }
         var available = new List<(string Code, int Count)>();
         var manager = capi.World.Player?.InventoryManager;

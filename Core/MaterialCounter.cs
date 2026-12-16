@@ -17,12 +17,16 @@ public static class MaterialCounter
         for (var i = 0; i < values.Length; i++) rows[i] = values[i];
     }
 
-    public static List<MaterialRequirement> CountRequired(IEnumerable<string?> codes, MatchingMode mode)
+    public static List<MaterialRequirement> CountRequired(IEnumerable<string?> codes, MatchingMode mode) =>
+        CountStacks(codes.Select(code => (code, 1)), mode);
+
+    internal static List<MaterialRequirement> CountStacks(IEnumerable<(string? Code, int Count)> stacks, MatchingMode mode)
     {
         var map = new Dictionary<string, MaterialRequirement>(StringComparer.OrdinalIgnoreCase);
-        foreach (var code in codes)
+        foreach (var (code, count) in stacks)
         {
-            if (string.IsNullOrWhiteSpace(code)) continue;
+            if (string.IsNullOrWhiteSpace(code) || count <= 0) continue;
+            if (code.Equals("game:groundstorage", StringComparison.OrdinalIgnoreCase)) continue;
             // Vintage Story stores multiblock child cells as synthetic game
             // blocks. They are implementation details of the owning mod and
             // must not appear as separate material requirements.
@@ -33,7 +37,7 @@ public static class MaterialCounter
                 row = new MaterialRequirement { Code = key, DisplayCode = code };
                 map[key] = row;
             }
-            row.Required++;
+            row.Required = (int)Math.Min(int.MaxValue, (long)row.Required + count);
         }
         return map.Values.OrderBy(x => x.Code, StringComparer.OrdinalIgnoreCase).ToList();
     }

@@ -171,6 +171,18 @@ try
         !inventory.ContainsKey(MaterialIcon.InventoryKey(new("other:planks-oak-ud"))) &&
         MaterialIcon.InventoryKey(new("game:log-uprooted")) == "game:log-uprooted",
         "Material icons must not cross wood types, mod domains or partial variant names");
+    Assert(MaterialIcon.MatchesProjectedBlock(new("game:planks-oak-ud"), new("game:planks-oak-ns")) &&
+        MaterialIcon.MatchesProjectedBlock(new("game:log-placed-pine-ud"), new("game:log-grown-pine-ns")) &&
+        !MaterialIcon.MatchesProjectedBlock(new("game:log-placed-oak-ud"), new("game:log-grown-pine-ud")) &&
+        !MaterialIcon.MatchesProjectedBlock(new("other:log-placed-pine-ud"), new("game:log-grown-pine-ud")) &&
+        MaterialIcon.MatchesProjectedBlock(new("game:woodenfence-oak-ew-free"), new("game:woodenfence-oak-empty-free")) &&
+        !MaterialIcon.MatchesProjectedBlock(new("game:planks-birch-ud"), new("game:planks-oak-ns")),
+        "Quick placement must accept matching inventory variants and preserve material type");
+    var ironLantern = new ItemStack(new BlockLantern { Code = new("game:lantern-large-up") });
+    ironLantern.Attributes.SetString("material", "iron");
+    Assert(MaterialIcon.MatchesProjectedStack(ironLantern, new("game:lantern-large-down"), "iron") &&
+        !MaterialIcon.MatchesProjectedStack(ironLantern, new("game:lantern-large-down"), "copper"),
+        "Quick placement must preserve lantern metal attributes while matching block orientation");
     var microStack = new ItemStack(new Block { Code = new AssetLocation("game:chiseledblock") });
     var microPreview = new ChiselVoxelData { BlockIds = [22], VoxelCuboids = [ChiselCuboid(0, 0, 0, 16, 8, 16, 0)] };
     MaterialIcon.ApplyChiselPreview(microStack, microPreview);
@@ -324,6 +336,7 @@ try
     var exportDirectory = Path.Combine(root, "Exports");
     BlueprintShapeSmoke.Run(Path.Combine(root, "Models"));
     BlueprintPreviewExportSmoke.Run(Path.Combine(root, "Preview"));
+    if (Environment.GetEnvironmentVariable("BUILDWRIGHT_TEST_GL") == "1") BlueprintPreviewRenderSmoke.Run();
     SpecialBlockMeshSmoke.Run();
     BlueprintRotationSmoke.Run();
     var nativeExport = BlueprintExporter.Export(exportDirectory, loaded, BlueprintFileKind.NativeJson);
@@ -352,6 +365,28 @@ try
 
     var transformed = BlueprintTransforms.CellToWorld(new Int3(2, 1, 3), new Int3(1, 0, 1), new Int3(10, 20, 30), 1, MirrorAxis.None);
     Assert(transformed.X == 12 && transformed.Y == 21 && transformed.Z == 29, "Transform rotation failed");
+    Assert(ProjectionRaycast.TryFind(new Vec3d(0.5, 0.5, 0.5), new Vec3d(1, 0, 0), 8,
+        cell => cell.X == 3 && cell.Y == 0 && cell.Z == 0, out var rayCell, out var rayFace) &&
+        rayCell.X == 3 && rayFace == BlockFacing.WEST, "Projection targeting must find the first cell and entry face");
+    Assert(!ProjectionRaycast.TryFind(new Vec3d(0.5, 0.5, 0.5), new Vec3d(1, 0, 0), 8,
+        cell => cell.X == 3 && cell.Y == 0 && cell.Z == 0, out _, out _,
+        cell => cell.X == 2), "A solid block must occlude projected cells behind it");
+    Assert(ProjectionRaycast.TryFind(new Vec3d(4.5, 0.5, 0.5), new Vec3d(-1, 0, 0), 8,
+        cell => cell.X == 1 && cell.Y == 0 && cell.Z == 0, out var reverseCell, out var reverseFace) &&
+        reverseCell.X == 1 && reverseFace == BlockFacing.EAST,
+        "Projection targeting must trace negative directions");
+    foreach (int turn in Enumerable.Range(0, 4))
+    foreach (var mirror in new[] { MirrorAxis.None, MirrorAxis.X, MirrorAxis.Y, MirrorAxis.Z })
+    {
+        var rayLocalCell = new Int3(2, 3, 4);
+        var worldCell = BlueprintTransforms.CellToWorld(rayLocalCell, new Int3(1, 2, 1),
+            new Int3(20, 30, 40), turn, mirror);
+        var recoveredCell = BlueprintTransforms.WorldToCell(worldCell, new Int3(1, 2, 1),
+            new Int3(20, 30, 40), turn, mirror);
+        Assert(recoveredCell.X == rayLocalCell.X && recoveredCell.Y == rayLocalCell.Y && recoveredCell.Z == rayLocalCell.Z,
+            $"Aimed projected cells must map back after rotation and mirroring ({turn}/{mirror}: {worldCell} -> " +
+                $"{recoveredCell})");
+    }
     var transformedBounds = BlueprintTransforms.BoxToWorldBounds(new Int3(5, 3, 6), new Int3(4, 0, 5),
         new Int3(10, 20, 30), 1, MirrorAxis.None);
     Assert(transformedBounds.Min.X == 5 && transformedBounds.Max.X == 10 &&
@@ -405,6 +440,7 @@ try
         }
     };
     CheckCarvingGuide();
+    ProjectionPlacementSmoke.Run();
     var classifiedSnapshot = ChiselVoxelComparer.CreateSnapshot(classifiedExpected);
     var classifiedDiff = ChiselVoxelComparer.GetDifferences(classifiedSnapshot, classifiedActual);
     Assert(classifiedDiff.Count == 3

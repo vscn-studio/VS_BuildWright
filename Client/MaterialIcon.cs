@@ -33,6 +33,8 @@ internal sealed class MaterialIcon : IDisposable
     internal static string InventoryKey(AssetLocation code)
     {
         var parts = code.Path.Split('-');
+        if (code.Domain == "game" && parts is ["log", "grown", _, "ud" or "ns" or "we"])
+            parts[1] = "placed";
         for (int i = 1; i < parts.Length; i++)
         {
             parts[i] = parts[i] switch
@@ -44,6 +46,27 @@ internal sealed class MaterialIcon : IDisposable
             };
         }
         return code.Domain + ":" + string.Join('-', parts);
+    }
+
+    internal static bool MatchesProjectedBlock(AssetLocation held, AssetLocation expected)
+    {
+        if (InventoryKey(held) == InventoryKey(expected)) return true;
+        // Fences are placed from an east-west inventory stack, while the blueprint
+        // records the connected placement state such as "empty" or "n".
+        if (held.Domain == "game" && expected.Domain == "game" &&
+            held.FirstCodePart() == "woodenfence" && expected.FirstCodePart() == "woodenfence")
+            return held.Path.Split('-').ElementAtOrDefault(1) == expected.Path.Split('-').ElementAtOrDefault(1);
+        if (held.Domain == "game" && expected.Domain == "game" &&
+            (expected.FirstCodePart() is "oillampceilingfix" or "oillampwallfix") &&
+            held.FirstCodePart() == "oillamp")
+            return held.Path.Split('-').ElementAtOrDefault(1) == expected.Path.Split('-').ElementAtOrDefault(1);
+        return false;
+    }
+
+    internal static bool MatchesProjectedStack(ItemStack? stack, AssetLocation expected, string? expectedLanternMaterial)
+    {
+        if (stack?.Block?.Code is not { } code || !MatchesProjectedBlock(code, expected)) return false;
+        return expectedLanternMaterial == null || stack.Attributes.GetString("material") == expectedLanternMaterial;
     }
 
     internal static Dictionary<string, Block> IndexInventoryBlocks(IEnumerable<Block> blocks)

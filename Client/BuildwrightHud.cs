@@ -98,7 +98,7 @@ internal sealed class BuildwrightHud : HudElement
                 .AddInteractiveElement(new BuildwrightMaterialList(capi,
                     ElementBounds.Fixed(14, MaterialsY(), width - 48, MaterialViewportHeight()),
                     () => tracker.Materials, () => scrollOffset, value => scrollOffset = value,
-                    MaximumScrollOffset, ResolveMaterialStack, inventoryBlocks, missingMods), "materials")
+                    MaximumScrollOffset, ResolveMaterialStack, ResolveIconStack, inventoryBlocks, missingMods), "materials")
             .EndChildElements();
         var materialList = (BuildwrightMaterialList)composer.GetElement("materials");
         materialList.AddTextRows(composer);
@@ -130,7 +130,7 @@ internal sealed class BuildwrightHud : HudElement
             : tracker.Materials.Max(row =>
             {
                 var stack = ResolveMaterialStack(row.DisplayCode.Length > 0 ? row.DisplayCode : row.Code);
-                var name = stack?.GetName() ?? row.Code;
+                var name = BuildwrightLang.MaterialName(stack, row.Code);
                 var id = stack?.Id ?? 0;
                 var text = BuildwrightLang.Get("ui.hud.material-missing", name, id, row.Missing);
                 return EstimateTextWidth(text) + 96;
@@ -311,6 +311,8 @@ internal sealed class BuildwrightHud : HudElement
         if (IsMouseOverMaterials()) base.OnMouseWheel(args);
     }
 
+    private ItemStack? ResolveIconStack(string code) => tracker.MaterialPreview(code) ?? ResolveMaterialStack(code);
+
     private ItemStack? ResolveMaterialStack(string code)
     {
         if (materialStacks.TryGetValue(code, out var cached)) return cached;
@@ -320,7 +322,7 @@ internal sealed class BuildwrightHud : HudElement
         if (block == null && !code.Contains(':')) block = FindMaterialBlock(code);
         if (block != null)
         {
-            stack = BlockEntityCapture.CreateDisplayStack(capi, block);
+            stack = tracker.MaterialStack(block);
             if (block is Vintagestory.GameContent.BlockMicroBlock && stack.Block == block &&
                 !stack.Attributes.HasAttribute("cuboids") && tracker.ChiselPreview is { } preview)
                 MaterialIcon.ApplyChiselPreview(stack, preview);
@@ -377,12 +379,12 @@ internal sealed class BuildwrightHud : HudElement
     {
         var rows = tracker.Materials;
         if (rows.Count == 0) return BuildwrightLang.Get("ui.hud.no-materials");
-        var lines = new List<string> { $"Buildwright material list: {title}" };
+        var lines = new List<string> { BuildwrightLang.Get("ui.materials.title") + " " + title };
         foreach (var row in rows)
         {
             var requestedCode = row.DisplayCode.Length > 0 ? row.DisplayCode : row.Code;
             var stack = ResolveMaterialStack(requestedCode);
-            var name = stack?.GetName() ?? row.Code;
+            var name = BuildwrightLang.MaterialName(stack, row.Code);
             var id = stack?.Id ?? 0;
             var code = stack?.Collectible?.Code?.ToString() ?? requestedCode;
             lines.Add($"{name} ID:{id} Code:{code} required={row.Required} available={row.Available} missing={row.Missing} completed={row.Completed}");
@@ -399,6 +401,7 @@ internal sealed class BuildwrightMaterialList : GuiElementControl
     private readonly Action<int> scrollChanged;
     private readonly Func<int> maximumScrollProvider;
     private readonly System.Func<string, ItemStack?> stackResolver;
+    private readonly System.Func<string, ItemStack?> iconResolver;
     private readonly Lazy<Dictionary<string, Block>> inventoryBlocks;
     private readonly List<(GuiElementDynamicText Text, GuiElementHoverText Hint)> textRows = [];
     private readonly List<string> renderedText = [];
@@ -413,7 +416,8 @@ internal sealed class BuildwrightMaterialList : GuiElementControl
     public BuildwrightMaterialList(ICoreClientAPI capi, ElementBounds bounds,
         Func<IReadOnlyList<MaterialRequirement>> rowsProvider, Func<int> scrollProvider,
         Action<int> scrollChanged, Func<int> maximumScrollProvider,
-        System.Func<string, ItemStack?> stackResolver, Lazy<Dictionary<string, Block>> inventoryBlocks,
+        System.Func<string, ItemStack?> stackResolver, System.Func<string, ItemStack?> iconResolver,
+        Lazy<Dictionary<string, Block>> inventoryBlocks,
         IReadOnlyList<string> missingMods) : base(capi, bounds)
     {
         this.rowsProvider = rowsProvider;
@@ -421,6 +425,7 @@ internal sealed class BuildwrightMaterialList : GuiElementControl
         this.scrollChanged = scrollChanged;
         this.maximumScrollProvider = maximumScrollProvider;
         this.stackResolver = stackResolver;
+        this.iconResolver = iconResolver;
         this.inventoryBlocks = inventoryBlocks;
         this.missingMods = missingMods;
     }
@@ -464,7 +469,7 @@ internal sealed class BuildwrightMaterialList : GuiElementControl
             {
                 var row = rows[index];
                 var stack = stackResolver(row.DisplayCode.Length > 0 ? row.DisplayCode : row.Code);
-                text = BuildwrightLang.Get("ui.hud.material-missing", stack?.GetName() ?? row.Code, stack?.Id ?? 0, row.Missing);
+                text = BuildwrightLang.Get("ui.hud.material-missing", BuildwrightLang.MaterialName(stack, row.Code), stack?.Id ?? 0, row.Missing);
             }
             else if (index - rows.Count < missingMods.Count)
                 text = BuildwrightLang.Get("ui.hud.missing-mod", missingMods[index - rows.Count]);
@@ -495,7 +500,7 @@ internal sealed class BuildwrightMaterialList : GuiElementControl
             var row = rows[index];
             string code = row.DisplayCode.Length > 0 ? row.DisplayCode : row.Code;
             if (!icons.TryGetValue(code, out var icon))
-                icons[code] = icon = new MaterialIcon(api, stackResolver(code), inventoryBlocks);
+                icons[code] = icon = new MaterialIcon(api, iconResolver(code), inventoryBlocks);
             icon.Render(iconBounds[index - first], deltaTime);
         }
     }

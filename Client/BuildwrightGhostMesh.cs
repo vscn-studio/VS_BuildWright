@@ -13,8 +13,10 @@ internal sealed class BuildwrightGhostMesh : IDisposable
     private const uint Mask = 0x3ff;
     private readonly ICoreClientAPI capi;
     private readonly Dictionary<string, Block?> blockCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<uint, Block> projectedBlocks = new();
     private MultiTextureMeshRef?[] layers;
 
+    internal IReadOnlyDictionary<uint, Block> ProjectedBlocks => projectedBlocks;
     public int LayerCount => layers.Length;
     public int BlockCount { get; private set; }
     public int SkippedCount { get; private set; }
@@ -102,7 +104,6 @@ internal sealed class BuildwrightGhostMesh : IDisposable
         }
 
         var alphaByte = (byte)Math.Clamp((int)(alpha * 255f), 0, 255);
-        var suppressedMultiblockCells = FindStoneSlabPartCells(schematic);
         var solidBlocksByCell = ResolveSolidBlocks(schematic);
         for (var i = 0; i < schematic.Indices.Count && i < schematic.BlockIds.Count; i++)
         {
@@ -119,8 +120,8 @@ internal sealed class BuildwrightGhostMesh : IDisposable
                 continue;
             }
 
-            if (suppressedMultiblockCells.Contains((x, y, z))
-                && code.Domain.Equals("game", StringComparison.OrdinalIgnoreCase)
+            // Vanilla multiblock children only reserve space. The owner draws the entire door, slab, etc.
+            if (code.Domain.Equals("game", StringComparison.OrdinalIgnoreCase)
                 && code.Path.StartsWith("multiblock-monolithic-", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -152,8 +153,9 @@ internal sealed class BuildwrightGhostMesh : IDisposable
                     cell = chiselMesh;
                 }
             }
+            bool roof = code.Domain.Equals("vsroofing", StringComparison.OrdinalIgnoreCase);
             if (!block.ForFluidsLayer && schematic.BlockEntities.TryGetValue(encoded, out var payload)
-                && (cell == null || string.Equals(block.Code?.Domain, "vsroofing", StringComparison.OrdinalIgnoreCase)))
+                && (cell == null || roof))
             {
                 string? entityClass = null;
                 entityClasses?.TryGetValue(encoded, out entityClass);
@@ -163,20 +165,31 @@ internal sealed class BuildwrightGhostMesh : IDisposable
                 if (entityMesh != null)
                 {
                     if (cell == null) cell = entityMesh;
-                    else cell.AddMeshData(entityMesh);
+                    else
+                    {
+                        cell.AddMeshData(entityMesh);
+                        entityMesh.Dispose();
+                    }
                 }
             }
-            if (cell == null)
+            // Roof blocks use a question-mark model until the entity generates the actual roof.
+            if (cell == null && !roof && block.DrawType != EnumDrawType.Empty)
             {
                 cell = GetDefaultMesh(block, defaultMeshes);
             }
-            if (cell == null || cell.VerticesCount == 0)
+            if (cell == null || cell.VerticesCount == 0 || cell.IndicesCount == 0)
             {
+                cell?.Dispose();
                 captureCell?.Invoke(encoded, id, null);
                 SkippedCount++;
                 continue;
             }
             if (excludeBlock?.Invoke(block) == true) continue;
+            // The editor uses the liquid's full cube shape instead of the terrain
+            // tessellator. Keep the water below the banks so the openings stay visible.
+            if (block.ForFluidsLayer && block.LiquidLevel is > 0 and <= 7 &&
+                solidBlocksByCell.TryGetValue((x, y, z), out var solid) && BlockEntityCapture.IsFurrow(solid.Code))
+                cell.Scale(new Vec3f(), 1, block.LiquidLevel / 8f, 1);
             if (isChisel && !block.ForFluidsLayer) BlockEntityCapture.PrepareChiselGhostMesh(cell);
             if (block.DrawType != EnumDrawType.TopSoil && block.RenderPass != EnumChunkRenderPass.TopSoil)
                 ApplyEnvironmentTint(cell, block, encoded, schematic, environmentOrigin);
@@ -194,6 +207,9 @@ internal sealed class BuildwrightGhostMesh : IDisposable
             {
                 ApplyAlpha(cell, alphaByte);
                 perLayer[y].AddMeshData(cell, x, y, z);
+                // Only rendered solids are placeable. A fluid can share the same packed position.
+                if (uploadMeshes && !BlueprintTerrainProjection.RequiresTerrainPipeline(block))
+                    projectedBlocks[encoded] = block;
             }
             BlockCount++;
         }
@@ -264,6 +280,7 @@ internal sealed class BuildwrightGhostMesh : IDisposable
         if (block?.Code != code)
             block = capi.World.Blocks.FirstOrDefault(candidate =>
                 string.Equals(candidate.Code?.ToString(), key, StringComparison.OrdinalIgnoreCase));
+        if (block?.IsMissing == true) block = null;
         blockCache[key] = block;
         return block;
     }
@@ -280,49 +297,6 @@ internal sealed class BuildwrightGhostMesh : IDisposable
             result[(local.X, local.Y, local.Z)] = block;
         }
         return result;
-    }
-
-    private static HashSet<(int X, int Y, int Z)> FindStoneSlabPartCells(BlockSchematic schematic)
-    {
-        var cells = new HashSet<(int X, int Y, int Z)>();
-        for (var i = 0; i < schematic.Indices.Count && i < schematic.BlockIds.Count; i++)
-        {
-            if (!schematic.BlockCodes.TryGetValue(schematic.BlockIds[i], out var code)
-                || !code.Domain.Equals("stonequarry", StringComparison.OrdinalIgnoreCase)
-                || !code.Path.StartsWith("stoneslab-", StringComparison.OrdinalIgnoreCase)) continue;
-
-            var parts = code.Path.Split('-');
-            if (parts.Length < 3) continue;
-            var size = parts[1].ToLowerInvariant() switch
-            {
-                "medium" => (X: 2, Y: 1, Z: 1),
-                "large" => (X: 2, Y: 1, Z: 2),
-                "huge" => (X: 2, Y: 2, Z: 2),
-                "giant" => (X: 2, Y: 3, Z: 2),
-                _ => (X: 1, Y: 1, Z: 1)
-            };
-            var side = parts[^1].ToLowerInvariant();
-            var encoded = schematic.Indices[i];
-            var x = (int)(encoded & Mask);
-            var y = (int)((encoded >> 20) & Mask);
-            var z = (int)((encoded >> 10) & Mask);
-            var anchorX = side is "south" or "west" ? x - 1 : x;
-            var anchorZ = side is "north" or "west" ? z - 1 : z;
-            for (var dx = 0; dx < size.X; dx++)
-            for (var dy = 0; dy < size.Y; dy++)
-            for (var dz = 0; dz < size.Z; dz++)
-                cells.Add((anchorX + dx, y + dy, anchorZ + dz));
-
-            // Some StoneQuarry versions serialize the child cells with a
-            // different cposition than the current blocktype definition.
-            // Include the full local footprint around the recorded owner so
-            // stale synthetic children cannot leak into the ghost mesh.
-            for (var dx = -1; dx <= 1; dx++)
-            for (var dy = 0; dy < size.Y; dy++)
-            for (var dz = -1; dz <= 1; dz++)
-                cells.Add((x + dx, y + dy, z + dz));
-        }
-        return cells;
     }
 
     private static string ChiselMeshKey(ChiselVoxelData data) =>

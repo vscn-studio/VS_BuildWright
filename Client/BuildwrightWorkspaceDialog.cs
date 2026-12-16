@@ -12,7 +12,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     private readonly BuildwrightModSystem owner;
     private bool playerControl, dirty, creative, closeAfterConfirm;
     private (bool Creative, BuildwrightWorkspacePage Page) menuState;
-    private (bool Control, bool Locked, MirrorAxis Mirror) shortcutState;
+    private (bool Control, bool Locked, MirrorAxis Mirror, bool AutoPlace) shortcutState;
     private Action? pending;
     private string question = "";
     private (int Width, int Height, double Scale) viewport;
@@ -154,6 +154,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
         dirty |= state.HasSelection != next.HasSelection || state.Dimensions.X != next.Dimensions.X
             || state.Dimensions.Y != next.Dimensions.Y || state.Dimensions.Z != next.Dimensions.Z
             || state.BlueprintName != next.BlueprintName || state.HasGhost != next.HasGhost || state.GhostLocked != next.GhostLocked
+            || state.AutoPlaceEnabled != next.AutoPlaceEnabled
             || state.RotationDegrees != next.RotationDegrees || state.Mirror != next.Mirror
             || state.DisplayMode != next.DisplayMode || state.MatchingMode != next.MatchingMode
             || state.HasTracker != next.HasTracker;
@@ -262,10 +263,10 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
             menuState = (creative, Page);
             ComposeMenu();
         }
-        if (Composers["shortcuts"] == null || shortcutState != (playerControl, state.GhostLocked, state.Mirror))
+        if (Composers["shortcuts"] == null || shortcutState != (playerControl, state.GhostLocked, state.Mirror, state.AutoPlaceEnabled))
         {
             Composers["shortcuts"]?.Dispose();
-            shortcutState = (playerControl, state.GhostLocked, state.Mirror);
+            shortcutState = (playerControl, state.GhostLocked, state.Mirror, state.AutoPlaceEnabled);
             ComposeShortcuts();
         }
     }
@@ -340,7 +341,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
 
     private void ComposeShortcuts()
     {
-        var c = Panel("shortcuts", EnumDialogArea.CenterBottom, 0, -ShortcutOffset, 336, ShortcutHeight);
+        var c = Panel("shortcuts", EnumDialogArea.CenterBottom, 0, -ShortcutOffset, 376, ShortcutHeight);
         Icon(c, 8, 4, playerControl ? "player" : "arrow-cursor", Shortcut(W("control"), "player-control"), owner.TogglePlayerControl, playerControl);
         Icon(c, 54, 4, state.GhostLocked ? "crosshair" : "plain-padlock", Shortcut(W(state.GhostLocked ? "dock.unlock" : "dock.lock"), "place"), owner.WorkspaceTogglePlacement, state.GhostLocked);
         Icon(c, 92, 4, "anticlockwise-rotation", W("rotate-left"), () => owner.WorkspaceRotate(-1));
@@ -348,7 +349,8 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
         Icon(c, 168, 4, "mirror-mirror", Shortcut(W("mirror"), "mirror"), owner.WorkspaceCycleMirror, state.Mirror != MirrorAxis.None);
         Icon(c, 214, 4, "layer-down", Shortcut(W("layer-down"), "layer-down"), () => owner.WorkspaceAdjustLayer(-1));
         Icon(c, 252, 4, "layer-up", Shortcut(W("layer-up"), "layer-up"), () => owner.WorkspaceAdjustLayer(1));
-        Icon(c, 296, 4, "progress", Shortcut(W("toggle-hud"), "checklist"), owner.WorkspaceToggleHud);
+        Icon(c, 298, 4, "auto-place", W("auto-place"), owner.WorkspaceToggleAutoPlace, state.AutoPlaceEnabled);
+        Icon(c, 336, 4, "progress", Shortcut(W("toggle-hud"), "checklist"), owner.WorkspaceToggleHud);
         Composers["shortcuts"] = c.Compose(false);
     }
 
@@ -498,6 +500,7 @@ internal sealed class BuildwrightWorkspaceState
     public string? BlueprintName { get; init; }
     public bool HasGhost { get; init; }
     public bool GhostLocked { get; init; }
+    public bool AutoPlaceEnabled { get; init; }
     public int RotationDegrees { get; init; }
     public MirrorAxis Mirror { get; init; }
     public GhostDisplayMode DisplayMode { get; init; }

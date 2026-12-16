@@ -86,6 +86,11 @@ internal static class RegionCapture
                     chiselRecords.Add(chisel);
                     AddChiselMaterialMappings(world, schematic, chisel);
                 }
+                // A QP cover is an appearance, not a chisel target. Preserve its palette
+                // without adding the container to the carving guide.
+                else if (record != null && BlockEntityCapture.IsChiseledChest(solid?.Code) &&
+                    BlockEntityCapture.ReadChestCover(solid?.Code, BlockEntityCapture.Decode(record.TreeAscii85)) is { } cover)
+                    AddChiselMaterialMappings(world, schematic, cover);
             }
         }
 

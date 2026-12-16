@@ -2,7 +2,7 @@
 
 Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建造进度模组。客户端提供蓝图管理、投影和模型导出，服务端组件负责需要服务器权限的世界操作。
 
-当前开源版本：`1.0.7`。[更新日志](CHANGELOG.md)
+当前开源版本：`1.0.8`。[更新日志](CHANGELOG.md)
 
 ## 功能
 
@@ -10,6 +10,7 @@ Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建�
 - 蓝图库、文件浏览、备份、复制、模板、元数据和版本诊断。
 - 按 B 打开工作台。顶部图标切换功能，右栏显示工具和清单，快捷栏上方可锁定、旋转、镜像和分层。悬停查看说明，按 V 切换玩家控制。
 - Ghost 投影支持移动、自动朝向、锁定、旋转、镜像、分层、裁剪、透明度和相对玩家移动。
+- 工作台底部自动放置按钮可按准星投影匹配手持物品、快捷栏和背包中的方块，并通过游戏原生流程放置。
 - Full、Missing、Wrong、Difference 投影模式，以及 Loose、Medium、Strict 匹配。
 - BlockEntity 和 Chisel 差异检测、错误高亮、材料需求和建造进度 HUD。
 - 投影兼容 VS Roofing 2.1.1 动态屋顶，保留原版活板门的材质、开合状态和安装方向，以及箱子的类型和完整旋转角度。
@@ -22,8 +23,10 @@ Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建�
 
 Release 构建会生成可用于 Vintage Story 1.22–1.23-pre.1 的共用包：
 
-- `artifacts/buildwright-1.0.7.zip`：放入客户端 `Mods` 目录。
-- `artifacts/buildwrightserver-1.0.7.zip`：放入服务器 `Mods` 目录；单人游戏也需要服务端组件。
+- `artifacts/buildwright-1.0.8.zip`：放入客户端 `Mods` 目录。
+- `artifacts/buildwrightserver-1.0.8.zip` 用于需要服务端支持的批量世界操作，单人游戏使用这些操作时也需要安装。
+
+投影自动放置只需客户端模组。开启工作台底栏的向下箭头方块按钮后，对准可触及的投影方块右键，每次放置一格。生存模式可用，仍需有对应材料和当地建造权限。
 
 不要把两个 ZIP 解压到同一个目录，也不要同时保留同一 modid 的旧包。
 
@@ -41,7 +44,7 @@ dotnet build -c Release --no-restore -p:VINTAGE_STORY=$env:VINTAGE_STORY
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.7
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.8
 ```
 
 Blockbench 插件 v0.12.4 可以直接从导出目录解析插件 JSON 使用的原版纹理。开发分支 `60e9c10` 根据 Shape 文件的目录推断无前缀的纹理属于哪个资源域，因此下面的测试将生存模式样例放在 `assets/survival/shapes/`。需要在任意目录打开带材质的工程时，可使用编辑器导出的 `.bbmodel`。

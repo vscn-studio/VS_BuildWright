@@ -133,6 +133,11 @@ internal static class BlueprintItemModelExport
     {
         var tree = BlockEntityCapture.Decode(payload)
             ?? throw new InvalidDataException("Cannot decode schematic block entity data.");
+        return ReadChiselAttributes(tree, position);
+    }
+
+    internal static ChiselVoxelData? ReadChiselAttributes(ITreeAttribute tree, Int3 position)
+    {
         var cuboids = tree["cuboids"] switch
         {
             IntArrayAttribute integers => integers.AsUint,

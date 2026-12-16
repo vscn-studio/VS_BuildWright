@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Buildwright.csproj" />
@@ -14,6 +15,9 @@
     <None Include="$(VINTAGE_STORY)\Lib\libSkiaSharp.*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="VintagestoryLib" HintPath="$(VINTAGE_STORY)\VintagestoryLib.dll" Private="true" />
     <Reference Include="OpenTK.Windowing.Common" HintPath="$(VINTAGE_STORY)\Lib\OpenTK.Windowing.Common.dll" Private="true" />
+    <Reference Include="OpenTK.Graphics" HintPath="$(VINTAGE_STORY)\Lib\OpenTK.Graphics.dll" Private="true" />
+    <Reference Include="OpenTK.Core" HintPath="$(VINTAGE_STORY)\Lib\OpenTK.Core.dll" Private="true" />
+    <None Include="$(VINTAGE_STORY)\Lib\glfw3.dll" Condition="Exists('$(VINTAGE_STORY)\Lib\glfw3.dll')" Link="glfw3.dll" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="OpenTK.Mathematics" HintPath="$(VINTAGE_STORY)\Lib\OpenTK.Mathematics.dll" Private="true" />
     <Reference Include="OpenTK.Windowing.GraphicsLibraryFramework" HintPath="$(VINTAGE_STORY)\Lib\OpenTK.Windowing.GraphicsLibraryFramework.dll" Private="true" />
     <Reference Include="VSSurvivalMod" HintPath="$(VINTAGE_STORY)\Mods\VSSurvivalMod.dll" Private="true" />

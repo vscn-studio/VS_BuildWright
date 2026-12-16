@@ -17,6 +17,7 @@ public sealed class BuildwrightConfig
     public int HudOffsetY { get; set; } = 60;
     public int ScanIntervalMs { get; set; } = 350;
     public bool ToolItemEnabled { get; set; } = true;
+    public bool AutoPlaceEnabled { get; set; }
     public BuildwrightToolMode ToolMode { get; set; } = BuildwrightToolMode.AreaSelection;
     public Dictionary<string, BuildwrightWindowPosition> WindowPositions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 

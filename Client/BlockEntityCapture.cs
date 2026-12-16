@@ -198,10 +198,17 @@ internal static class BlockEntityCapture
             var tree = Decode(ascii85);
             if (tree == null) return null;
             if (block is BlockGroundStorage) return GroundStorageMesh(capi, schematic, tree);
+            if (IsFurrow(block.Code)) return FurrowMesh(capi, schematic, block, tree);
+            // QP stores a complete replacement model on an item, already in block-local
+            // coordinates. Applying the generic container's meshAngle would rotate it twice.
+            if (ReadChestCover(block.Code, tree) is { } cover &&
+                TryBuildChiselMesh(capi, schematic, cover) is { } coverMesh) return coverMesh;
             var containerMesh = TryBuildContainerMesh(capi, block, tree);
             if (containerMesh != null) return containerMesh;
             var trapdoorMesh = TryBuildTrapdoorMesh(capi, block, tree);
             if (trapdoorMesh != null) return trapdoorMesh;
+            var doorMesh = TryBuildDoorMesh(capi, block, tree);
+            if (doorMesh != null) return doorMesh;
 
             var shapeMesh = TryBuildShapeAttributeMesh(capi, block, tree);
             if (shapeMesh != null) return shapeMesh;
@@ -220,6 +227,7 @@ internal static class BlockEntityCapture
             // through the blueprint's Block Code table before mesh generation.
             entity.OnLoadCollectibleMappings(capi.World, schematic.BlockCodes,
                 schematic.ItemCodes ?? new Dictionary<int, AssetLocation>(), 0, true);
+            if (block.Code?.Domain == "vsroofing") RefreshRoofVariants(entity);
             entity.Initialize(capi);
 
             var stoneSlabMesh = TryBuildStoneSlabMesh(capi, block, entity);
@@ -235,7 +243,7 @@ internal static class BlockEntityCapture
         }
         catch (Exception ex)
         {
-            capi.Logger.Debug("[buildwright] special mesh failed for {0}: {1}", block.Code, ex.Message);
+            capi.Logger.Debug("[buildwright] special mesh failed for {0}: {1}", block.Code, ex.GetBaseException().Message);
             return null;
         }
     }
@@ -253,6 +261,22 @@ internal static class BlockEntityCapture
         tree.SetInt("BuildNumber", -1);
         // 2.x also migrates ridge geometry independently of the build number.
         tree.SetBool("RidgeShapeResolved", true);
+    }
+
+    private static void RefreshRoofVariants(BlockEntity entity)
+    {
+        // VS Roofing 2.x selects frame and covering models while reading the saved IDs.
+        // FixMapping changes the stacks in place, leaving those selections stale. Run
+        // the public setters again before Initialize loads textures for the variants.
+        var data = entity.GetType().GetProperty("RoofData")?.GetValue(entity);
+        if (data == null) return;
+        var type = data.GetType();
+        var frame = type.GetProperty("FrameStack");
+        if (frame?.SetMethod?.IsPublic == true && frame.GetValue(data) is ItemStack stack)
+            frame.SetValue(data, stack);
+        var materials = type.GetProperty("Materials");
+        if (materials?.GetValue(data) is { } mapped)
+            type.GetMethod("SetMaterials", [materials.PropertyType])?.Invoke(data, [mapped]);
     }
 
     /// <summary>
@@ -302,11 +326,17 @@ internal static class BlockEntityCapture
         {
             var method = source.GetType().GetMethod(methodName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
                 binder: null, types: new[] { typeof(ITesselatorAPI) }, modifiers: null);
-            if (method?.Invoke(source, new object[] { tesselator }) is not MeshData { VerticesCount: > 0 } part)
-                continue;
-
-            if (combined == null) combined = part.Clone();
-            else combined.AddMeshData(part);
+            try
+            {
+                if (method?.Invoke(source, new object[] { tesselator }) is not MeshData { VerticesCount: > 0 } part)
+                    continue;
+                if (combined == null) combined = part.Clone();
+                else combined.AddMeshData(part);
+            }
+            catch (TargetInvocationException) when (combined != null)
+            {
+                // A missing world neighbor can break an optional fence or plant without invalidating the roof.
+            }
         }
         return combined;
     }
@@ -336,11 +366,14 @@ internal static class BlockEntityCapture
         return combined;
     }
 
-    public static ItemStack CreateDisplayStack(ICoreClientAPI capi, Block block)
+    public static ItemStack CreateDisplayStack(ICoreClientAPI capi, Block block,
+        BlockSchematic? schematic = null, System.Func<AssetLocation, string>? placedCode = null)
     {
         var compatStack = BuildwrightCompatApi.CreateDisplayStack(capi, block);
         if (compatStack != null) return compatStack;
         var stack = new ItemStack(block);
+        if (block is BlockLantern && schematic != null)
+            ApplyLanternAttributes(stack, schematic, placedCode);
         if (!IsStoneQuarrySlab(block)) return stack;
 
         // StoneQuarry's item renderer expects the dynamic rock preset that is
@@ -357,6 +390,28 @@ internal static class BlockEntityCapture
         return stack;
     }
 
+    // The metal is stored on the block entity, not in the placed lantern's code.
+    // A material row can group several metals. In that case keep the generic name.
+    internal static void ApplyLanternAttributes(ItemStack stack, BlockSchematic schematic,
+        System.Func<AssetLocation, string>? placedCode = null)
+    {
+        var target = stack.Block.Code.ToString();
+        var ids = schematic.BlockCodes.Where(pair => pair.Value.FirstCodePart() == "lantern" &&
+            (placedCode?.Invoke(pair.Value) ?? pair.Value.ToString()) == target).Select(pair => pair.Key).ToHashSet();
+        ITreeAttribute? first = null;
+        for (int i = 0; i < schematic.BlockIds.Count && i < schematic.Indices.Count; i++)
+        {
+            if (!ids.Contains(schematic.BlockIds[i])) continue;
+            if (!schematic.BlockEntities.TryGetValue(schematic.Indices[i], out var payload) ||
+                Decode(payload) is not { } tree || string.IsNullOrEmpty(tree.GetString("material"))) return;
+            first ??= tree;
+            if (tree.GetString("material") != first.GetString("material")) return;
+        }
+        if (first == null) return;
+        foreach (var key in new[] { "material", "lining", "glass" })
+            if (first.GetString(key) is { } value) stack.Attributes.SetString(key, value);
+    }
+
     private static bool IsStoneQuarrySlab(Block block) => block.Code?.Path.StartsWith("stoneslab-", StringComparison.OrdinalIgnoreCase) == true
         && (string.Equals(block.Code.Domain, "stonequarry", StringComparison.OrdinalIgnoreCase)
             || string.Equals(block.EntityClass, "StoneSlab", StringComparison.OrdinalIgnoreCase));
@@ -370,6 +425,68 @@ internal static class BlockEntityCapture
         "giant" => 12,
         _ => 0
     };
+
+    internal static bool IsChiseledChest(AssetLocation? code) =>
+        code?.Domain == "chiseltools" && code.FirstCodePart() is "chiseledchest" or "chiseledchestnerfed";
+
+    internal static ChiselVoxelData? ReadChestCover(AssetLocation? code, ITreeAttribute? tree)
+    {
+        if (!IsChiseledChest(code) || tree?["itemstack"] is not ItemstackAttribute { value.Attributes: { } attributes }) return null;
+        var cover = BlueprintItemModelExport.ReadChiselAttributes(attributes, new Int3());
+        return cover is { VoxelCuboids.Length: > 0, BlockIds.Length: > 0 }
+            && cover.VoxelCuboids.All(v => (v >> 24) < cover.BlockIds.Length) ? cover : null;
+    }
+
+    internal static bool IsFurrow(AssetLocation? code) =>
+        code?.Domain == "primitivesurvival" && code.FirstCodePart() == "furrowedland";
+
+    private static MeshData? FurrowMesh(ICoreClientAPI capi, BlockSchematic schematic, Block block, ITreeAttribute tree)
+    {
+        // Calling the live entity's Initialize would register irrigation ticks for a preview.
+        // The channel base and the unconnected walls use the same soil texture source.
+        capi.Tesselator.TesselateBlock(block, out var mesh);
+        if (mesh == null) return null;
+        var sides = block.Attributes?["renderSides"].AsString("nsew") ?? "nsew";
+        var sidePath = block.Attributes?["sideShape"].AsString("block/pipe/soil/side") ?? "block/pipe/soil/side";
+        var connections = tree.GetString("currentConnections", "");
+        Shape? Load(string path) => Shape.TryGet(capi, AssetLocation.Create(path, block.Code.Domain)
+            .WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json"));
+        if (sidePath.Length > 0 && Load(sidePath) is { } side)
+        {
+            foreach (char direction in sides)
+            {
+                if (connections.Contains(direction)) continue;
+                capi.Tesselator.TesselateShape(block, side, out var wall);
+                if (wall == null) continue;
+                switch (direction)
+                {
+                    case 'n': wall.Rotate(BlockCenter, GameMath.PIHALF, 0, 0); break;
+                    case 's': wall.Rotate(BlockCenter, -GameMath.PIHALF, 0, 0); break;
+                    case 'e':
+                    case 'w':
+                        wall.Rotate(BlockCenter, 0, 0, direction == 'e' ? GameMath.PIHALF : -GameMath.PIHALF);
+                        wall.Translate(.0015f, .0015f, .0015f);
+                        break;
+                    case 'u': wall.Rotate(BlockCenter, 0, 0, MathF.PI); break;
+                }
+                mesh.AddMeshData(wall);
+                wall.Dispose();
+            }
+        }
+        foreach (var (slot, stack, code) in StoredStacks(schematic, tree))
+        {
+            if (slot != 0 || code.Path is not ("rot" or "stick" or "drygrass")
+                || Load("block/pipe/soil/blockage-" + code.Path) is not { } shape) continue;
+            capi.Tesselator.TesselateShape(block, shape, out var debris);
+            if (debris == null) continue;
+            debris.Translate(0, .85f - stack.StackSize * .05f, 0);
+            debris.Scale(BlockCenter, .85f, .85f, .85f);
+            debris.Rotate(BlockCenter, 0, stack.StackSize * MathF.PI / 4, 0);
+            mesh.AddMeshData(debris);
+            debris.Dispose();
+        }
+        return mesh;
+    }
 
     private static MeshData? TryBuildContainerMesh(ICoreClientAPI capi, Block block, ITreeAttribute tree)
     {
@@ -385,12 +502,28 @@ internal static class BlockEntityCapture
         return mesh?.VerticesCount > 0 ? mesh.Rotate(BlockCenter, 0, tree.GetFloat("meshAngle"), 0) : null;
     }
 
+    private static MeshData? TryBuildDoorMesh(ICoreClientAPI capi, Block block, ITreeAttribute tree)
+    {
+        if (block.GetBehavior<BlockBehaviorDoor>() == null || block.Shape?.Base == null) return null;
+        var shape = Shape.TryGet(capi, block.Shape.Base.Clone().WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json"));
+        if (shape == null) return null;
+        capi.Tesselator.TesselateShape(block, DoorPose(shape, tree.GetBool("opened")), out var mesh,
+            new Vec3f(block.Shape.rotateX, block.Shape.rotateY, block.Shape.rotateZ));
+        if (mesh == null || mesh.VerticesCount == 0) return null;
+        // Match BEBehaviorDoor.UpdateMeshAndAnimations without creating a live animator.
+        bool inverted = tree.GetBool("invertHandles");
+        float angle = tree.GetFloat("rotateYRad");
+        mesh.Rotate(BlockCenter, 0, inverted ? -angle : angle, 0);
+        if (inverted) mesh.Scale(BlockCenter, -1, 1, 1);
+        return mesh;
+    }
+
     private static MeshData? TryBuildTrapdoorMesh(ICoreClientAPI capi, Block block, ITreeAttribute tree)
     {
         if (block.GetBehavior<BlockBehaviorTrapDoor>() == null || block.Shape?.Base == null) return null;
         var shape = Shape.TryGet(capi, block.Shape.Base.Clone().WithPathPrefixOnce("shapes/").WithPathAppendixOnce(".json"));
         if (shape == null) return null;
-        shape = BuildTrapdoorShape(shape, tree.GetBool("opened"));
+        shape = DoorPose(shape, tree.GetBool("opened"));
         // Use this block's texture source, including its wood/metal variant and
         // blended overlays, rather than an animation cache shared by style.
         capi.Tesselator.TesselateShape(block, shape, out var mesh,
@@ -398,11 +531,11 @@ internal static class BlockEntityCapture
         return mesh?.VerticesCount > 0 ? mesh.MatrixTransform(TrapdoorTransform(tree).Values) : null;
     }
 
-    private static Shape BuildTrapdoorShape(Shape source, bool opened)
+    private static Shape DoorPose(Shape source, bool opened)
     {
         var shape = source.Clone();
         if (!opened) return shape;
-        // Vanilla trapdoors define a single held pose for the opened animation.
+        // Vanilla doors and trapdoors define a single held pose for the opened animation.
         // Bake it into a private shape so previews need no live animator.
         var frame = shape.Animations?.FirstOrDefault(animation => animation.Code == "opened")?.KeyFrames?.FirstOrDefault();
         if (frame?.Elements == null) return shape;
@@ -410,9 +543,11 @@ internal static class BlockEntityCapture
         {
             var element = shape.GetElementByName(name);
             if (element == null) continue;
-            element.RotationX += pose.RotationX ?? 0;
-            element.RotationY += pose.RotationY ?? 0;
-            element.RotationZ += pose.RotationZ ?? 0;
+            // 1.22 exposes nullable double fields, 1.23 nullable float properties.
+            double Angle(string axis) => Convert.ToDouble(ReadMember(pose.GetType(), pose, axis));
+            element.RotationX += Angle("RotationX");
+            element.RotationY += Angle("RotationY");
+            element.RotationZ += Angle("RotationZ");
         }
         return shape;
     }
@@ -448,16 +583,31 @@ internal static class BlockEntityCapture
         throw last ?? new InvalidOperationException("No block entity class was available.");
     }
 
-    private static MeshData? GroundStorageMesh(ICoreClientAPI capi, BlockSchematic schematic, ITreeAttribute tree)
+    internal static IEnumerable<(int Slot, ItemStack Stack, AssetLocation Code)> StoredStacks(
+        BlockSchematic schematic, ITreeAttribute? tree)
     {
-        var slots = tree.GetTreeAttribute("inventory")?.GetTreeAttribute("slots");
-        if (slots == null) return null;
-        MeshData? result = null;
+        var slots = tree?.GetTreeAttribute("inventory")?.GetTreeAttribute("slots");
+        if (slots == null) yield break;
         foreach (var pair in slots)
         {
-            if (!int.TryParse(pair.Key,out int slot) || pair.Value is not ItemstackAttribute { value: { } stack }) continue;
+            if (!int.TryParse(pair.Key, out int slot) || pair.Value is not ItemstackAttribute { value: { StackSize: > 0 } stack }) continue;
             var palette = stack.Class == EnumItemClass.Item ? schematic.ItemCodes : schematic.BlockCodes;
-            if (palette?.TryGetValue(stack.Id,out var code) != true) continue;
+            if (palette?.TryGetValue(stack.Id, out var code) == true) yield return (slot, stack, code);
+        }
+    }
+
+    internal static IEnumerable<(string? Code, int Count)> GroundMaterials(BlockSchematic schematic, uint packed)
+    {
+        if (!schematic.BlockEntities.TryGetValue(packed, out var payload)) yield break;
+        foreach (var (_, stack, code) in StoredStacks(schematic, Decode(payload)))
+            yield return (code.ToString(), stack.StackSize);
+    }
+
+    private static MeshData? GroundStorageMesh(ICoreClientAPI capi, BlockSchematic schematic, ITreeAttribute tree)
+    {
+        MeshData? result = null;
+        foreach (var (slot, stack, code) in StoredStacks(schematic, tree))
+        {
             CollectibleObject? collectible = stack.Class == EnumItemClass.Item ? capi.World.GetItem(code) : capi.World.GetBlock(code);
             if (collectible?.Id is not > 0) continue;
             var props = tree.GetBool("forceStorageProps") && tree.GetString("storageProps") is { } forced

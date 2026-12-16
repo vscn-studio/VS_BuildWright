@@ -9,7 +9,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>Buildwright</RootNamespace>
     <AssemblyName>Buildwright</AssemblyName>
-    <ModVersion>1.0.7</ModVersion>
+    <ModVersion>1.0.8</ModVersion>
     <Version>$(ModVersion)</Version>
     <PackagePath>artifacts\buildwright-$(ModVersion).zip</PackagePath>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>

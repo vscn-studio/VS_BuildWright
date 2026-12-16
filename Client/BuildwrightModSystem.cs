@@ -9,6 +9,7 @@ using Vintagestory.API.Common.CommandAbbr;
 using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Util;
+using Vintagestory.Client.NoObf;
 
 namespace Buildwright.Client;
 
@@ -83,7 +84,7 @@ public sealed class BuildwrightModSystem : ModSystem
         selectionRenderer = new BuildwrightSelectionRenderer(api);
         if (ShouldShowControlHud()) controlHud.TryOpen();
         controlHudTickListener = api.Event.RegisterGameTickListener(OnControlHudTick, 100);
-        api.Logger.Notification("[buildwright] Buildwright 1.0.7 ready (client)");
+        api.Logger.Notification("[buildwright] Buildwright 1.0.8 ready (client)");
     }
 
     private void OnControlHudTick(float dt)
@@ -109,7 +110,14 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void OnInWorldAction(EnumEntityAction action, bool on, ref EnumHandling handled)
     {
-        if (!on || !IsToolInputActive()) return;
+        if (!on) return;
+        if (action == EnumEntityAction.InWorldRightMouseDown && config.AutoPlaceEnabled &&
+            TryHandleProjectionPlacement())
+        {
+            handled = EnumHandling.PreventDefault;
+            return;
+        }
+        if (!IsToolInputActive()) return;
 
         if (action == EnumEntityAction.InWorldLeftMouseDown)
         {
@@ -1166,6 +1174,68 @@ public sealed class BuildwrightModSystem : ModSystem
         }
     }
 
+    private readonly PickingRayUtil cursorRay = new();
+
+    // Return true only when this click belongs to a visible, replaceable projection cell.
+    private bool TryHandleProjectionPlacement()
+    {
+        if (capi?.World is not ClientMain client || activeRenderer == null || activeMesh == null ||
+            activeSchematic == null || activeRenderer.VisibleLayers <= 0) return false;
+        var player = capi.World.Player;
+        if (player?.Entity == null || player.CurrentEntitySelection != null) return false;
+        var pos = player.Entity.Pos;
+        if (pos.Dimension != activeRenderer.Origin.dimension) return false;
+        var ray = capi.Input.MouseGrabbed
+            ? Ray.FromAngles(pos.XYZ.Add(player.Entity.LocalEyePos), pos.Pitch, pos.Yaw, player.WorldData.PickingRange)
+            : cursorRay.GetPickingRayByMouseCoordinates(client);
+        if (ray == null) return false;
+
+        var hit = player.CurrentBlockSelection;
+        var target = ProjectionPlacement.Pick(ray, hit, capi.World.BlockAccessor, activeMesh.ProjectedBlocks,
+            activeRenderer.Origin, activeAnchorOffset, activeRenderer.RotationQuarterTurns, activeRenderer.Mirror,
+            activeRenderer.VisibleLayers, player.Entity.CollisionBox, pos.XYZ);
+        if (target == null)
+        {
+            capi.Logger.Debug("[buildwright] Auto-place pass through {0}: origin={1}, ray={2} + {3}, hit={4} {5} {6}",
+                activeName, activeRenderer.Origin, ray.origin, ray.dir, hit?.Position, hit?.Face, hit?.Block?.Code);
+            return false;
+        }
+
+        var selection = target.Selection;
+        var expected = BlueprintOrientation.ResolveBlock(capi.World, target.Expected,
+            activeRenderer.RotationQuarterTurns, SupportBeamDataComparer.MirrorToAxis(activeRenderer.Mirror)).Code;
+        string? metal = null;
+        if (expected.FirstCodePart() == "lantern" &&
+            activeSchematic.BlockEntities.TryGetValue(target.LocalIndex, out var payload))
+            metal = BlockEntityCapture.Decode(payload)?.GetString("material");
+        capi.Logger.Debug("[buildwright] Auto-place {0}: target={1}, actual={2}, expected={3}, hit={4} {5}",
+            activeName, selection.Position, target.Actual.Code, expected, hit?.Position, hit?.Face);
+        if (!ProjectionPlacement.SelectMaterial(player.InventoryManager, capi.Network.SendPacketClient, expected, metal))
+        {
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.quick-place-wrong-block"));
+            return true;
+        }
+
+        // Native access checks also read ClientMain.BlockSelection, even for an air target.
+        string failure = string.Empty;
+        var previousSelection = client.BlockSelection;
+        client.BlockSelection = selection;
+        bool placed;
+        try { placed = client.OnPlayerTryPlace(selection, ref failure); }
+        finally { client.BlockSelection = previousSelection; }
+        capi.Logger.Debug("[buildwright] Auto-place native placement at {0}: success={1}, failure={2}",
+            selection.Position, placed, failure);
+        if (!placed && !string.IsNullOrEmpty(failure))
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.quick-place-failed", failure));
+        return true;
+    }
+
+    internal void WorkspaceToggleAutoPlace()
+    {
+        config.AutoPlaceEnabled = !config.AutoPlaceEnabled;
+        StoreConfig();
+    }
+
     private void ToggleMovePreviewPlacement()
     {
         if (toolMoveRenderer == null) return;
@@ -1497,8 +1567,10 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         var requirements = GetMaterialRequirements();
         if (requirements == null) return TextCommandResult.Error("[Buildwright] " + BuildwrightLang.Get("chat.load-blueprint-first"));
-        var text = requirements.Count == 0 ? "none" : string.Join(" | ", requirements.Select(x => $"{x.Code} {x.Completed}/{x.Required} (missing {x.Missing})"));
-        return TextCommandResult.Success("[Buildwright] Materials: " + text);
+        var text = requirements.Count == 0 ? BuildwrightLang.Get("ui.hud.no-materials") :
+            string.Join(" | ", requirements.Select(row => BuildwrightLang.Get("ui.hud.material",
+                GetMaterialDisplayName(row), row.Completed, row.Required, row.Missing)));
+        return TextCommandResult.Success("[Buildwright] " + text);
     }
 
     private TextCommandResult MaterialSortCommand(TextCommandCallingArgs args)
@@ -1520,11 +1592,14 @@ public sealed class BuildwrightModSystem : ModSystem
     {
         var rows = GetMaterialRequirements();
         if (rows == null) return TextCommandResult.Error("[Buildwright] " + BuildwrightLang.Get("chat.load-blueprint-first"));
-        var text = "Buildwright material list\n" + string.Join(Environment.NewLine,
-            rows.Select(row => $"{row.Code}\trequired={row.Required}\tavailable={row.Available}\tmissing={row.Missing}\tcompleted={row.Completed}"));
         try
         {
-            if (target == "copy")
+            bool copy = target == "copy";
+            var header = copy ? BuildwrightLang.Get("ui.materials.title") : "Buildwright material list";
+            var text = header + "\n" + string.Join(Environment.NewLine, rows.Select(row =>
+                (copy ? GetMaterialDisplayName(row) + "\t" : "") +
+                $"{row.Code}\trequired={row.Required}\tavailable={row.Available}\tmissing={row.Missing}\tcompleted={row.Completed}"));
+            if (copy)
             {
                 capi?.Forms.SetClipboardText(text);
                 return TextCommandResult.Success("[Buildwright] " + BuildwrightLang.Get("chat.materials-copied"));
@@ -1541,11 +1616,15 @@ public sealed class BuildwrightModSystem : ModSystem
     private List<MaterialRequirement>? GetMaterialRequirements()
     {
         if (capi == null || activeSchematic == null) return null;
-        var codes = new List<string?>();
+        var stacksNeeded = new List<(string? Code, int Count)>();
         for (var i = 0; i < activeSchematic.Indices.Count && i < activeSchematic.BlockIds.Count; i++)
-            if (activeSchematic.BlockCodes.TryGetValue(activeSchematic.BlockIds[i], out var code)
-                && !BlueprintBlockFilter.IsTransient(capi.World.GetBlock(code))) codes.Add(code.ToString());
-        var requirements = MaterialCounter.CountRequired(codes, activeMode);
+        {
+            if (!activeSchematic.BlockCodes.TryGetValue(activeSchematic.BlockIds[i], out var code)) continue;
+            if (code.Domain == "game" && code.Path == "groundstorage")
+                stacksNeeded.AddRange(BlockEntityCapture.GroundMaterials(activeSchematic, activeSchematic.Indices[i]));
+            else if (!BlueprintBlockFilter.IsTransient(capi.World.GetBlock(code))) stacksNeeded.Add((code.ToString(), 1));
+        }
+        var requirements = MaterialCounter.CountStacks(stacksNeeded, activeMode);
         var stacks = new List<(string Code, int Count)>();
         var manager = capi.World.Player?.InventoryManager;
         if (manager != null)
@@ -1632,6 +1711,7 @@ public sealed class BuildwrightModSystem : ModSystem
             BlueprintName = activeName,
             HasGhost = workspaceRenderer != null,
             GhostLocked = workspaceRenderer is { IsFloating: false },
+            AutoPlaceEnabled = config.AutoPlaceEnabled,
             RotationDegrees = (workspaceRenderer?.RotationQuarterTurns ?? 0) * 90,
             Mirror = workspaceRenderer?.Mirror ?? MirrorAxis.None,
             DisplayMode = displayMode,
@@ -2138,12 +2218,16 @@ public sealed class BuildwrightModSystem : ModSystem
         return collectible is Block block && block.Id > 0 ? block.Code?.ToString() : null;
     }
 
-    internal string GetBlockDisplayName(string code)
+    internal string GetMaterialDisplayName(MaterialRequirement row)
     {
+        var code = row.DisplayCode.Length == 0 ? row.Code : row.DisplayCode;
         try
         {
-            var block = capi?.World.GetBlock(new AssetLocation(code));
-            return block == null || block.Id == 0 ? code : new ItemStack(block).GetName();
+            var location = new AssetLocation(code);
+            if (capi?.World.GetBlock(location) is { Id: > 0 } block)
+                return BuildwrightLang.MaterialName(BlockEntityCapture.CreateDisplayStack(capi, block, activeSchematic), code);
+            return capi?.World.GetItem(location) is { } item
+                ? BuildwrightLang.MaterialName(new ItemStack(item), code) : code;
         }
         catch { return code; }
     }

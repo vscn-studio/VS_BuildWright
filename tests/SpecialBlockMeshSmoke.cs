@@ -1,8 +1,10 @@
 using System.Reflection;
+using Buildwright.Client;
 using Buildwright.Core;
 using Newtonsoft.Json.Linq;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
@@ -14,6 +16,9 @@ internal static class SpecialBlockMeshSmoke
 
     public static void Run()
     {
+        StoredMaterials();
+        ChiseledChest();
+        Furrows();
         Roofing();
         var install = Environment.GetEnvironmentVariable("VINTAGE_STORY");
         if (string.IsNullOrEmpty(install))
@@ -21,10 +26,173 @@ internal static class SpecialBlockMeshSmoke
             Console.WriteLine("Special-block asset checks skipped: set VINTAGE_STORY to the game installation.");
             return;
         }
+        MaterialNames(install);
         var harness = new Harness(Path.Combine(install, "assets", "survival"));
         Containers(harness);
+        Doors(harness);
         Trapdoors(harness);
-        Console.WriteLine("Special-block meshes passed: roofing interfaces, container types/angles, 16 trapdoor shapes and 24 mount orientations.");
+        Console.WriteLine("Special-block meshes passed: roofing interfaces, container types/angles, doors, 16 trapdoor shapes and 24 mount orientations.");
+    }
+
+    private static void MaterialNames(string install)
+    {
+        const string locale = "zh-cn";
+        var original = Lang.CurrentLocale;
+        var originalDefault = Lang.DefaultLocale;
+        var previous = Lang.AvailableLanguages.GetValueOrDefault(locale);
+        var service = new TranslationService(locale, Proxy<ILogger>((_, _) => null), null!, EnumLinebreakBehavior.AfterWord);
+        var temp = Directory.CreateTempSubdirectory("buildwright-lang-");
+        try
+        {
+            // Both API versions preload language files from game/lang.
+            var directory = temp.CreateSubdirectory("game/lang");
+            var file = Path.Combine(directory.FullName, locale + ".json");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "assets", "buildwright", "lang", locale + ".json"), file);
+            File.Copy(Path.Combine(install, "assets", "game", "lang", locale + ".json"),
+                Path.Combine(directory.CreateSubdirectory("vanilla").FullName, locale + ".json"));
+            service.PreLoad(temp.FullName);
+            Lang.AvailableLanguages[locale] = service;
+            Lang.DefaultLocale = locale;
+            Lang.ChangeLanguage(locale);
+            PlacedMaterialNames();
+            var path = Environment.GetEnvironmentVariable("BUILDWRIGHT_VSROOFING_ASSEMBLY");
+            var roofType = File.Exists(path) ? Assembly.LoadFrom(path).GetType("VSRoofing.RoofBlock")! : typeof(Block);
+            foreach (var (side, direction) in new[] { ("east", "东"), ("south", "南"), ("west", "西"), ("north", "北") })
+            foreach (var (type, label) in new[] { ("filled", "填充屋顶"), ("bare", "屋顶框架") })
+            {
+                var block = (Block)Activator.CreateInstance(roofType)!;
+                block.BlockId = 34587;
+                block.Code = new AssetLocation($"vsroofing:roof-{type}-{side}");
+                var stack = new ItemStack(block);
+                var name = BuildwrightLang.MaterialName(stack, block.Code.ToString());
+                Check(name == $"{label}（朝{direction}）" && stack.Id == 34587, $"Roof checklist name: {name}");
+            }
+            File.WriteAllText(file, new JObject { ["vsroofing:block-roof-filled-east"] = "已有译名" }.ToString());
+            service.PreLoad(temp.FullName);
+            var translated = new ItemStack(new Block { Code = new AssetLocation("vsroofing:roof-filled-east") });
+            Check(BuildwrightLang.MaterialName(translated, "") == "已有译名", "Prefer the active language pack");
+            Console.WriteLine("VS Roofing material names passed for all eight variants and existing translations.");
+        }
+        finally
+        {
+            Lang.ChangeLanguage(original);
+            Lang.DefaultLocale = originalDefault;
+            if (previous == null) Lang.AvailableLanguages.Remove(locale);
+            else Lang.AvailableLanguages[locale] = previous;
+            temp.Delete(true);
+        }
+    }
+
+    private static void PlacedMaterialNames()
+    {
+        var pine = new ItemStack(new Block { Code = new("game:log-grown-pine-ud") });
+        Check(BuildwrightLang.MaterialName(pine, "") == "松树原木", "Use the placed pine log name");
+        var tree = new TreeAttribute();
+        tree.SetString("material", "iron");
+        tree.SetString("glass", "quartz");
+        var schematic = new BlockSchematic
+        {
+            BlockCodes = { [12] = new("game:lantern-large-down") },
+            Indices = { 1 }, BlockIds = { 12 },
+            BlockEntities = { [1] = BlockEntityCapture.EncodeTree(tree) }
+        };
+        var lantern = new ItemStack(new BlockLantern { BlockId = 3359, Code = new("game:lantern-large-down") });
+        BlockEntityCapture.ApplyLanternAttributes(lantern, schematic);
+        Check(BuildwrightLang.MaterialName(lantern, "") == "大型铁提灯" && lantern.Attributes.GetString("glass") == "quartz",
+            "Use the lantern's saved metal and glass");
+        var rotated = new ItemStack(new BlockLantern { Code = new("game:lantern-large-west") });
+        BlockEntityCapture.ApplyLanternAttributes(rotated, schematic, _ => "game:lantern-large-west");
+        Check(BuildwrightLang.MaterialName(rotated, "") == "大型铁提灯", "Keep lantern metal after rotation");
+        var fence = new ItemStack(new BlockFence { BlockId = 11737, Code = new("game:woodenfence-oak-empty-free") });
+        Check(BuildwrightLang.MaterialName(fence, "") == "橡木栅栏" && fence.Id == 11737, "Fence inventory name");
+        var dll = Environment.GetEnvironmentVariable("BUILDWRIGHT_OILLAMPS_ASSEMBLY");
+        var lampType = File.Exists(dll) ? Assembly.LoadFrom(dll).GetType("OilLampCeilingFix.BlockCeilingLamp")! : typeof(BlockOilLamp);
+        foreach (var path in new[] { "ceilingfix-earthyorange-down-east-normal", "ceilingfix-earthyorange-down-west-raised",
+                     "wallfix-earthyorange-down-north-2" })
+        {
+            var block = (Block)Activator.CreateInstance(lampType)!;
+            block.Code = new("game:oillamp" + path);
+            block.BlockId = 43518;
+            var lamp = new ItemStack(block);
+            var name = BuildwrightLang.MaterialName(lamp, "");
+            Check(name == "土橙色陶瓷油灯" && lamp.Id == 43518, $"Oil lamp inventory name: {name}");
+        }
+        Console.WriteLine("Lantern, fence and oil lamp names passed using the game's Chinese translations.");
+    }
+
+    private static void StoredMaterials()
+    {
+        var schematic = new BlockSchematic
+        {
+            ItemCodes = { [12] = new("game:hoe-iron") },
+            BlockCodes = { [12] = new("game:wateringcan-tan-fired") }
+        };
+        var tree = new TreeAttribute();
+        var slots = tree.GetOrAddTreeAttribute("inventory").GetOrAddTreeAttribute("slots");
+        slots.SetItemstack("1", new ItemStack(new Item(12), 3));
+        slots.SetItemstack("2", new ItemStack(new Block { BlockId = 12 }));
+        schematic.BlockEntities[0] = BlockEntityCapture.EncodeTree(tree);
+        var stacks = BlockEntityCapture.GroundMaterials(schematic, 0)
+            .Append(("game:groundstorage", 1)).Append(("game:hoe-iron", 1));
+        var rows = MaterialCounter.CountStacks(stacks, MatchingMode.Strict);
+        Check(rows.Count == 2 && rows.Single(r => r.Code == "game:hoe-iron").Required == 4 &&
+            rows.Single(r => r.Code == "game:wateringcan-tan-fired").Required == 1,
+            "Ground storage must count real stacks using separate block and item palettes");
+    }
+
+    private static void ChiseledChest()
+    {
+        var tree = new TreeAttribute();
+        tree.SetFloat("meshAngle", GameMath.PIHALF);
+        var stack = new ItemStack(new Block { BlockId = 648 });
+        stack.Attributes["materials"] = new IntArrayAttribute(new int[] { 12832, 8130 });
+        uint[] cuboids = [0x00ff7000, 0x01ff8008];
+        stack.Attributes["cuboids"] = new IntArrayAttribute(cuboids);
+        tree.SetItemstack("itemstack", stack);
+        var payload = BlockEntityCapture.EncodeTree(tree);
+        var decoded = BlockEntityCapture.Decode(payload);
+        var cover = BlockEntityCapture.ReadChestCover(new("chiseltools:chiseledchest-east"), decoded);
+        Check(cover != null && cover.VoxelCuboids.SequenceEqual(cuboids) &&
+            cover.BlockIds.SequenceEqual([12832, 8130]) && cover.OriginalVoxelCuboids.Single() == BlueprintSculpt.FullCube,
+            "A QP chest must retain its nested cover without applying the chest rotation");
+        Check(BlockEntityCapture.ReadChestCover(new("game:chest-east"), decoded) == null &&
+            BlueprintItemModelExport.ReadChisel(payload, new Int3()) == null,
+            "Nested covers are neither ordinary chest inventories nor standalone carving targets");
+    }
+
+    private static void Furrows()
+    {
+        var path = Environment.GetEnvironmentVariable("BUILDWRIGHT_PRIMITIVE_SURVIVAL_ASSEMBLY");
+        if (string.IsNullOrEmpty(path)) return;
+        var root = Path.Combine(Path.GetDirectoryName(path)!, "assets", "primitivesurvival");
+        var harness = new Harness(root);
+        var block = new Block
+        {
+            Code = new("primitivesurvival:furrowedland-low-free"), EntityClass = "befurrowedland",
+            Shape = new CompositeShape { Base = new("primitivesurvival:shapes/block/pipe/soil/base.json") }
+        };
+        var type = Assembly.LoadFrom(path).GetType("PrimitiveSurvival.ModSystem.BEFurrowedLand")!;
+        var native = Activator.CreateInstance(type);
+        var generate = type.GetMethod("GenMesh", [typeof(ICoreClientAPI), typeof(string), typeof(ITexPositionSource), typeof(char)])!;
+        for (int mask = 0; mask < 16; mask++)
+        {
+            string connections = new("nsew".Where((_, i) => (mask & (1 << i)) != 0).ToArray());
+            var tree = new TreeAttribute();
+            tree.SetString("currentConnections", connections);
+            var actual = BlockEntityCapture.TryBuildMesh(harness.Api, new BlockSchematic(), block, BlockEntityCapture.EncodeTree(tree));
+            var expected = Tessellate(harness.Load(block.Shape.Base), harness.Textures);
+            foreach (char side in "nsew".Except(connections))
+            {
+                var wall = (MeshData)generate.Invoke(native, [harness.Api, "primitivesurvival:shapes/block/pipe/soil/side", harness.Textures, side])!;
+                expected.AddMeshData(wall);
+                wall.Dispose();
+            }
+            Check(actual != null, "Furrow mesh missing");
+            SameVertices(actual!, expected, $"Furrow openings must match Primitive Survival for '{connections}'");
+            actual!.Dispose();
+            expected.Dispose();
+        }
+        Console.WriteLine("Primitive Survival furrow meshes passed for all 16 horizontal connection masks.");
     }
 
     private static void Containers(Harness harness)
@@ -56,6 +224,38 @@ internal static class SpecialBlockMeshSmoke
         var defaultMesh = Invoke<MeshData>("TryBuildContainerMesh", harness.Api, block, new TreeAttribute());
         Check(defaultMesh.VerticesCount > 0, "Older container trees without a type must use the block default");
         defaultMesh.Dispose();
+    }
+
+    private static void Doors(Harness harness)
+    {
+        var location = new AssetLocation("shapes/block/wood/door/solid.json");
+        var block = new Block
+        {
+            Code = new AssetLocation("door-solid-walnut"),
+            Attributes = new JsonObject(new JObject()),
+            Shape = new CompositeShape { Base = location }
+        };
+        block.BlockBehaviors = [new BlockBehaviorDoor(block)];
+        block.CollectibleBehaviors = block.BlockBehaviors;
+        var shape = harness.Load(location);
+        var before = JObject.FromObject(shape).ToString();
+        foreach (bool inverted in new[] { true, false })
+        foreach (bool opened in new[] { true, false })
+        {
+            var tree = new TreeAttribute();
+            tree.SetFloat("rotateYRad", GameMath.PIHALF);
+            tree.SetBool("invertHandles", inverted);
+            tree.SetBool("opened", opened);
+            var actual = Invoke<MeshData>("TryBuildDoorMesh", harness.Api, block, tree);
+            var expected = Tessellate(shape, new Textures());
+            if (opened) expected.Rotate(new Vec3f(1f / 16, 0, 15f / 16), 0, GameMath.PIHALF, 0);
+            expected.Rotate(0, inverted ? -GameMath.PIHALF : GameMath.PIHALF, 0);
+            if (inverted) expected.MatrixTransform(new Matrixf().Translate(1, 0, 0).Scale(-1, 1, 1).Values);
+            SameVertices(actual, expected, $"Door pose failed for opened={opened}, inverted={inverted}");
+            actual.Dispose();
+            expected.Dispose();
+        }
+        Check(JObject.FromObject(shape).ToString() == before, "Preview must not change the shared door shape");
     }
 
     private static void Trapdoors(Harness harness)
@@ -122,6 +322,9 @@ internal static class SpecialBlockMeshSmoke
         var tesselator = Proxy<ITesselatorAPI>((_, _) => throw new InvalidOperationException("Unexpected tessellator use"));
         var capi = Proxy<ICoreClientAPI>((method, _) => method.Name == "get_Tesselator" ? tesselator : throw new NotSupportedException(method.Name));
         var block = new Block { Code = new AssetLocation("vsroofing:autoroof-north") };
+        var partial = Invoke<MeshData>("TryBuildDynamicCompositeMesh", capi, block, new RoofWithoutNeighbors());
+        Check(partial.VerticesCount == 4, "A failed fence lookup must preserve the roof");
+        partial.Dispose();
         foreach (var entity in new BlockEntity[] { new LegacyRoof(), new ModernRoof() })
         {
             var actual = Invoke<MeshData>("TryBuildDynamicCompositeMesh", capi, block, entity);
@@ -153,6 +356,9 @@ internal static class SpecialBlockMeshSmoke
             foreach (var name in new[] { "AutoRoofEntity", "AutoRoofEntityChiseled" })
             {
                 var dataType = assembly.GetType("VSRoofing." + name)!.GetProperty("RoofData")!.PropertyType;
+                Check(dataType.GetProperty("FrameStack")?.SetMethod?.IsPublic == true &&
+                    dataType.GetMethod("SetMaterials", [dataType.GetProperty("Materials")!.PropertyType]) != null,
+                    $"{name} must support refreshing the variants after ID remapping");
                 foreach (var method in new[] { "GenerateRoofMesh", "GenerateFenceConnectMesh", "GeneratePlantMesh" })
                     Check(dataType.GetMethod(method, [typeof(ITesselatorAPI)])?.ReturnType == typeof(MeshData),
                         $"{name}.RoofData.{method} must match the actual VS Roofing assembly");
@@ -170,14 +376,17 @@ internal static class SpecialBlockMeshSmoke
             block.VariantStrict["side"] = face.Code;
             var tree = new TreeAttribute();
             tree.SetString("direction", face.Code);
+            tree.SetInt("Frame", 2564);
             tree.SetInt("BuildNumber", 0);
             tree.SetInt("Type", ridge ? 2 : 0);
             tree.SetBool("RidgeShapeResolved", false);
             var payload = (string)Capture.GetMethod("EncodeTree")!.Invoke(null, [tree])!;
+            var oak = new Item(2599) { Code = new AssetLocation("game:plank-oak") };
             var registry = Proxy<IClassRegistryAPI>((method, _) => method.Name == "CreateBlockEntity"
                 ? new MigratingRoof() : throw new NotSupportedException(method.Name));
-            var world = Proxy<IClientWorldAccessor>((method, _) => method.Name switch
+            var world = Proxy<IClientWorldAccessor>((method, args) => method.Name switch
             {
+                "GetItem" when args[0] is AssetLocation code && code == oak.Code => oak,
                 "get_ClassRegistry" => registry,
                 "get_Side" => EnumAppSide.Client,
                 _ => throw new NotSupportedException(method.Name)
@@ -191,8 +400,9 @@ internal static class SpecialBlockMeshSmoke
                 "get_Tesselator" => tesselator,
                 _ => throw new NotSupportedException(method.Name)
             });
+            var schematic = new BlockSchematic { ItemCodes = { [2564] = oak.Code } };
             var actual = (MeshData?)Capture.GetMethod("TryBuildMesh")!.Invoke(null,
-                [capi, new BlockSchematic(), block, payload, null, null]);
+                [capi, schematic, block, payload, null, null]);
             Check(actual != null, "Roof preview must survive entity initialization");
             var expected = CubeMeshUtil.GetCubeFace(face);
             SameVertices(actual!, expected, $"{face.Code}/{ridge}: initialization must preserve saved roof orientation");
@@ -321,11 +531,17 @@ internal static class SpecialBlockMeshSmoke
             var tesselator = Proxy<ITesselatorAPI>((method, args) =>
             {
                 if (method.Name == "GetTextureSource") { LastTextureBlock = (Block)args[0]!; return Textures; }
+                if (method.Name == "TesselateBlock")
+                {
+                    args[1] = Tessellate(Load(((Block)args[0]!).Shape.Base), Textures);
+                    return null;
+                }
                 if (method.Name != "TesselateShape") throw new NotSupportedException(method.Name);
                 var shape = (Shape)args[1]!;
                 ITexPositionSource source;
                 Vec3f? rotation;
                 if (args[0] is TesselationMetaData meta) { source = meta.TexSource; rotation = meta.Rotation; }
+                else if (args[0] is string) { source = (ITexPositionSource)args[3]!; rotation = (Vec3f?)args[4]; }
                 else { LastTextureBlock = (Block)args[0]!; source = Textures; rotation = (Vec3f?)args[3]; }
                 var mesh = Tessellate(shape, source);
                 if (rotation != null) mesh.Rotate(new Vec3f(.5f, .5f, .5f), rotation.X * GameMath.DEG2RAD, rotation.Y * GameMath.DEG2RAD, rotation.Z * GameMath.DEG2RAD);
@@ -350,6 +566,12 @@ internal static class SpecialBlockMeshSmoke
         }
     }
 
+    private sealed class RoofWithoutNeighbors : BlockEntity
+    {
+        public MeshData GenerateRoofMesh(ITesselatorAPI _) => CubeMeshUtil.GetCubeFace(BlockFacing.UP);
+        public MeshData GenerateFenceConnectMesh(ITesselatorAPI _) => throw new InvalidOperationException("Missing neighbor");
+    }
+
     private class LegacyRoof : BlockEntity
     {
         private readonly MeshData roof = CubeMeshUtil.GetCubeFace(BlockFacing.UP);
@@ -360,18 +582,39 @@ internal static class SpecialBlockMeshSmoke
 
     private sealed class MigratingRoof : BlockEntity
     {
+        public MigratingRoof RoofData => this;
+        private bool hasFrame, hasCover;
+        private ItemStack frame = null!;
+        public ItemStack FrameStack
+        {
+            get => frame;
+            set { frame = value; hasFrame = value.Id == 2599; }
+        }
+        public List<ItemStack> Materials { get; } = [];
+        public void SetMaterials(List<ItemStack> materials) => hasCover = materials.Single().Id == 2599;
         private string direction = "north";
         private bool migrate;
         public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor world)
         {
             base.FromTreeAttributes(tree, world);
+            var oldItem = new Item(tree.GetInt("Frame")) { Code = new AssetLocation("game:ore-bountiful-ilmenite-kimberlite") };
+            FrameStack = new ItemStack(oldItem);
+            Materials.Add(new ItemStack(oldItem));
+            SetMaterials(Materials);
             direction = tree.GetString("direction");
             var build = tree.GetInt("BuildNumber");
             migrate = (build >= 0 && build != 1)
                 || (tree.GetInt("Type") == 2 && !tree.GetBool("RidgeShapeResolved"));
         }
+        public override void OnLoadCollectibleMappings(IWorldAccessor world, Dictionary<int, AssetLocation> blocks,
+            Dictionary<int, AssetLocation> items, int seed, bool resolveImports)
+        {
+            FrameStack.FixMapping(blocks, items, world);
+            Materials.Single().FixMapping(blocks, items, world);
+        }
         public override void Initialize(ICoreAPI api)
         {
+            Check(hasFrame && hasCover, "The roof needs the mapped frame and cover variants before loading textures");
             Api = api;
             // Legacy roofs recalculate immediately against unrelated neighbors.
             if (migrate) direction = BlockFacing.FromCode(direction).Opposite.Code;
