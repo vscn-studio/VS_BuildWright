@@ -2,12 +2,26 @@ using Buildwright.Core;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
+using Vintagestory.Client.NoObf;
 
 namespace Buildwright.Client;
 
 internal static class ProjectionPlacement
 {
     internal sealed record Target(BlockSelection Selection, uint LocalIndex, Block Expected, Block Actual);
+
+    // VS 1.22 reads the cursor from ClientMain. 1.23 takes explicit screen coordinates.
+    // Bind once so both the HUD and clicks use the native ray on either version.
+    internal static System.Func<ClientMain, int, int, Ray> CreateCursorRay()
+    {
+        var picker = new PickingRayUtil();
+        const string method = nameof(PickingRayUtil.GetPickingRayByMouseCoordinates);
+        if (typeof(PickingRayUtil).GetMethod(method, [typeof(ClientMain), typeof(int), typeof(int)]) is { } explicitXY)
+            return explicitXY.CreateDelegate<System.Func<ClientMain, int, int, Ray>>(picker);
+        var legacy = typeof(PickingRayUtil).GetMethod(method, [typeof(ClientMain)])!
+            .CreateDelegate<System.Func<ClientMain, Ray>>(picker);
+        return (client, _, _) => legacy(client);
+    }
 
     internal static Target? Pick(Ray ray, BlockSelection? hit, IBlockAccessor world,
         IReadOnlyDictionary<uint, Block> projected, BlockPos origin, Int3 anchor, int turns, MirrorAxis mirror,

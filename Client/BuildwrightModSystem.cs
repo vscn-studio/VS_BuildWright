@@ -10,6 +10,7 @@ using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Util;
 using Vintagestory.Client.NoObf;
+using Vintagestory.GameContent;
 
 namespace Buildwright.Client;
 
@@ -32,6 +33,8 @@ public sealed class BuildwrightModSystem : ModSystem
     private BlueprintRepository? repository;
     private WorldOperationService? worldOperations;
     private BuildwrightWorkspaceDialog? workspaceDialog;
+    private ChiselNameDialog? chiselNameDialog;
+    private readonly Dictionary<string, string> portfolioNames = new();
     private BuildwrightGhostMesh? activeMesh;
     private BuildwrightGhostRenderer? activeRenderer;
     private BuildwrightTracker? activeTracker;
@@ -39,6 +42,7 @@ public sealed class BuildwrightModSystem : ModSystem
     internal System.Drawing.Rectangle LegendBounds =>
         activeHud?.IsOpened() == true ? activeHud.LegendBounds : default;
     private BuildwrightControlHud? controlHud;
+    private BuildwrightControlHudSnapshot? placementHint;
     private BuildwrightSelectionRenderer? selectionRenderer;
     private BlockSchematic? activeSchematic;
     private string? activeName;
@@ -84,14 +88,17 @@ public sealed class BuildwrightModSystem : ModSystem
         selectionRenderer = new BuildwrightSelectionRenderer(api);
         if (ShouldShowControlHud()) controlHud.TryOpen();
         controlHudTickListener = api.Event.RegisterGameTickListener(OnControlHudTick, 100);
-        api.Logger.Notification("[buildwright] Buildwright 1.0.8 ready (client)");
+        api.Logger.Notification("[buildwright] Buildwright 1.0.9 ready (client)");
     }
 
     private void OnControlHudTick(float dt)
     {
         workspaceDialog?.RefreshState();
+        placementHint = activeTracker != null && !progressHudHidden && chiselNameDialog?.IsOpened() != true &&
+            (workspaceDialog?.IsOpened() != true || workspaceDialog.DialogType == EnumDialogType.HUD) &&
+            !IsToolInputActive() ? PlacementHint() : null;
         var showControls = ShouldShowControlHud() && (workspaceDialog?.IsOpened() != true ||
-            workspaceDialog.DialogType == EnumDialogType.HUD && activeTracker?.GuideHint != null);
+            workspaceDialog.DialogType == EnumDialogType.HUD && (activeTracker?.GuideHint != null || placementHint != null));
         if (controlHud != null)
         {
             if (showControls)
@@ -360,7 +367,8 @@ public sealed class BuildwrightModSystem : ModSystem
     private bool IsToolInputActive() => config.ToolItemEnabled && !config.ToolMode.IsDisabled() &&
         IsProjectionStickHeld() && capi?.Input.MouseGrabbed == true;
 
-    private bool ShouldShowControlHud() => activeTracker?.GuideHint != null || config.ToolItemEnabled && !config.ToolMode.IsDisabled() && IsProjectionStickHeld();
+    private bool ShouldShowControlHud() => placementHint != null || activeTracker?.GuideHint != null ||
+        config.ToolItemEnabled && !config.ToolMode.IsDisabled() && IsProjectionStickHeld();
 
     private bool IsCtrlHeld() => IsKeyHeld(GlKeys.LControl, GlKeys.RControl);
     private bool IsAltHeld() => IsKeyHeld(GlKeys.LAlt, GlKeys.RAlt);
@@ -410,6 +418,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private BuildwrightControlHudSnapshot GetControlHudSnapshot()
     {
+        if (placementHint != null) return placementHint;
         if (activeTracker?.GuideHint is { } carving) return carving;
         var lines = new List<BuildwrightControlHudLine>
         {
@@ -512,6 +521,7 @@ public sealed class BuildwrightModSystem : ModSystem
         Register(api, "buildwright-layer-down", BuildwrightLang.Get("hotkey.layer-down"), GlKeys.PageDown, () => AdjustLayer(-1));
         Register(api, "buildwright-layer-up", BuildwrightLang.Get("hotkey.layer-up"), GlKeys.PageUp, () => AdjustLayer(1));
         Register(api, "buildwright-checklist", BuildwrightLang.Get("hotkey.checklist"), GlKeys.L, ToggleHud, true, true);
+        Register(api, "buildwright-portfolio", BuildwrightLang.Get("hotkey.portfolio"), GlKeys.K, NameCarving, true, true);
         Register(api, "buildwright-rotate", BuildwrightLang.Get("hotkey.rotate"), GlKeys.R, () => WorkspaceRotate(1), true, true);
         Register(api, "buildwright-display", BuildwrightLang.Get("hotkey.display"), GlKeys.G, WorkspaceCycleDisplay, true, true);
         Register(api, "buildwright-projection-tool", BuildwrightLang.Get("hotkey.projection-tool"), GlKeys.T, () => WorkspaceOpenTool(BuildwrightWorkspacePage.Projection), true, true);
@@ -1174,40 +1184,144 @@ public sealed class BuildwrightModSystem : ModSystem
         }
     }
 
-    private readonly PickingRayUtil cursorRay = new();
+    private readonly System.Func<ClientMain, int, int, Ray> cursorRay = ProjectionPlacement.CreateCursorRay();
+
+    private ProjectionPlacement.Target? PickProjection()
+    {
+        if (capi?.World is not ClientMain client || activeRenderer == null || activeMesh == null ||
+            activeSchematic == null || activeRenderer.VisibleLayers <= 0) return null;
+        var player = capi.World.Player;
+        if (player?.Entity == null || player.CurrentEntitySelection != null) return null;
+        var pos = player.Entity.Pos;
+        if (pos.Dimension != activeRenderer.Origin.dimension) return null;
+        var ray = capi.Input.MouseGrabbed
+            ? Ray.FromAngles(pos.XYZ.Add(player.Entity.LocalEyePos), pos.Pitch, pos.Yaw, player.WorldData.PickingRange)
+            : cursorRay(client, capi.Input.MouseX, capi.Input.MouseY);
+        if (ray == null) return null;
+
+        return ProjectionPlacement.Pick(ray, player.CurrentBlockSelection, capi.World.BlockAccessor, activeMesh.ProjectedBlocks,
+            activeRenderer.Origin, activeAnchorOffset, activeRenderer.RotationQuarterTurns, activeRenderer.Mirror,
+            activeRenderer.VisibleLayers, player.Entity.CollisionBox, pos.XYZ);
+    }
+
+    private (Block Block, string? Metal) PlacementMaterial(ProjectionPlacement.Target target)
+    {
+        var block = BlueprintOrientation.ResolveBlock(capi!.World, target.Expected,
+            activeRenderer!.RotationQuarterTurns, SupportBeamDataComparer.MirrorToAxis(activeRenderer.Mirror));
+        string? metal = null;
+        if (block.Code.FirstCodePart() == "lantern" &&
+            activeSchematic!.BlockEntities.TryGetValue(target.LocalIndex, out var payload))
+            metal = BlockEntityCapture.Decode(payload)?.GetString("material");
+        return (block, metal);
+    }
+
+    // Keep an occupied workpiece selected while chiseling, even with an empty ghost in front of it.
+    private (BlockPos Position, ChiselVoxelData? Carving, ProjectionPlacement.Target? Empty)? PlacementFocus()
+    {
+        if (activeTracker == null || activeRenderer == null || capi?.World.Player is not { Entity: { } entity } player ||
+            player.CurrentEntitySelection != null || entity.Pos.Dimension != activeRenderer.Origin.dimension) return null;
+        int layers = activeRenderer.VisibleLayers;
+        var hit = player.CurrentBlockSelection?.Position;
+        var carving = activeTracker.CarvingAt(hit, layers);
+        if (carving != null && PlacementGuide.IsCarvingTool(player.InventoryManager.ActiveHotbarSlot?.Itemstack))
+            return (hit!, carving, null);
+        if (PickProjection() is { } empty)
+            return (empty.Selection.Position, activeTracker.CarvingAt(empty.Selection.Position, layers), empty);
+        return carving != null ? (hit!, carving, null) : null;
+    }
+
+    private BuildwrightControlHudSnapshot? PlacementHint()
+    {
+        if (capi == null || activeTracker == null || PlacementFocus() is not { } focus) return null;
+        var held = capi.World.Player.InventoryManager.ActiveHotbarSlot?.Itemstack;
+        if (focus.Carving is not { } carving)
+        {
+            var (block, metal) = PlacementMaterial(focus.Empty!);
+            return PlacementGuide.BlockHint(block, metal, held, config.AutoPlaceEnabled);
+        }
+
+        var shape = activeTracker.PortfolioFor(focus.Position, carving);
+        if (shape == null) return PlacementGuide.Unavailable();
+        var micro = focus.Empty == null
+            ? capi.World.BlockAccessor.GetBlockEntity(focus.Position) as BlockEntityMicroBlock : null;
+        var live = micro == null ? null : activeTracker.GuideFor(focus.Position, carving, micro);
+        var guide = focus.Empty == null ? activeTracker.GuideHint : null;
+        if (live is { Extra: 0, Missing: 0, Material: 0 }) return guide;
+        bool tools = capi.ModLoader.IsModEnabled("chiseltools");
+        return PlacementGuide.CarvingHint(capi.World, carving, shape, focus.Empty != null, micro != null, held,
+            guide, tools ? HotkeyLabel("buildwright-portfolio", "Ctrl+Shift+K") : null,
+            tools ? HotkeyLabel("portfolio", "P") : null, portfolioNames.GetValueOrDefault(shape.ContentKey));
+    }
+
+    private void NameCarving()
+    {
+        if (capi == null || chiselNameDialog?.IsOpened() == true) return;
+        try
+        {
+            ChiselPortfolio? shape;
+            if (activeTracker != null && PlacementFocus() is { Carving: { } carving } focus)
+                shape = activeTracker.PortfolioFor(focus.Position, carving);
+            else if (capi.World.Player?.InventoryManager.ActiveHotbarSlot?.Itemstack is { } held &&
+                BlueprintItemModelExport.ReadChiselAttributes(held.Attributes, new Int3()) is { } item)
+                shape = ChiselPortfolio.Create(item, capi.World);
+            else
+            {
+                capi.ShowBuildwrightError(BuildwrightLang.Get("chat.portfolio-target"));
+                return;
+            }
+            if (shape == null)
+            {
+                capi.ShowBuildwrightError(BuildwrightLang.Get("ui.placement.unavailable"));
+                return;
+            }
+            // Capture the shape now. Opening the dialog releases the cursor and changes the picking ray.
+            chiselNameDialog?.Dispose();
+            chiselNameDialog = new ChiselNameDialog(capi, name => SaveCarving(shape, name));
+            chiselNameDialog.TryOpen();
+        }
+        catch (Exception ex)
+        {
+            capi.Logger.Warning("[buildwright] Could not open portfolio dialog: {0}", ex);
+            capi.ShowBuildwrightError(BuildwrightLang.Get("ui.workbench.open-failed"));
+        }
+    }
+
+    private string? SaveCarving(ChiselPortfolio shape, string name)
+    {
+        if (capi == null) return "chat.portfolio-failed";
+        try
+        {
+            if (!shape.TrySave(capi.GetOrCreateDataPath(ChiselPortfolio.DirectoryName), name))
+                return "ui.portfolio.exists";
+        }
+        catch (Exception ex)
+        {
+            capi.Logger.Warning("[buildwright] Could not save portfolio shape: {0}", ex);
+            return "chat.portfolio-failed";
+        }
+        portfolioNames[shape.ContentKey] = name;
+        var key = name.Any(char.IsWhiteSpace) ? "chat.portfolio-browser" : "chat.portfolio-saved";
+        capi.ShowChatMessage(BuildwrightLang.Get(key, System.Security.SecurityElement.Escape(name)!,
+            HotkeyLabel("portfolio", "P")));
+        return null;
+    }
 
     // Return true only when this click belongs to a visible, replaceable projection cell.
     private bool TryHandleProjectionPlacement()
     {
-        if (capi?.World is not ClientMain client || activeRenderer == null || activeMesh == null ||
-            activeSchematic == null || activeRenderer.VisibleLayers <= 0) return false;
+        if (capi?.World is not ClientMain client || activeRenderer == null) return false;
         var player = capi.World.Player;
-        if (player?.Entity == null || player.CurrentEntitySelection != null) return false;
-        var pos = player.Entity.Pos;
-        if (pos.Dimension != activeRenderer.Origin.dimension) return false;
-        var ray = capi.Input.MouseGrabbed
-            ? Ray.FromAngles(pos.XYZ.Add(player.Entity.LocalEyePos), pos.Pitch, pos.Yaw, player.WorldData.PickingRange)
-            : cursorRay.GetPickingRayByMouseCoordinates(client);
-        if (ray == null) return false;
-
-        var hit = player.CurrentBlockSelection;
-        var target = ProjectionPlacement.Pick(ray, hit, capi.World.BlockAccessor, activeMesh.ProjectedBlocks,
-            activeRenderer.Origin, activeAnchorOffset, activeRenderer.RotationQuarterTurns, activeRenderer.Mirror,
-            activeRenderer.VisibleLayers, player.Entity.CollisionBox, pos.XYZ);
-        if (target == null)
-        {
-            capi.Logger.Debug("[buildwright] Auto-place pass through {0}: origin={1}, ray={2} + {3}, hit={4} {5} {6}",
-                activeName, activeRenderer.Origin, ray.origin, ray.dir, hit?.Position, hit?.Face, hit?.Block?.Code);
-            return false;
-        }
-
+        var hit = player?.CurrentBlockSelection;
+        var held = player?.InventoryManager?.ActiveHotbarSlot?.Itemstack;
+        if (player == null || PlacementGuide.IsCarvingTool(held) &&
+            activeTracker?.CarvingAt(hit?.Position, activeRenderer.VisibleLayers) != null) return false;
+        if (PickProjection() is not { } target) return false;
         var selection = target.Selection;
-        var expected = BlueprintOrientation.ResolveBlock(capi.World, target.Expected,
-            activeRenderer.RotationQuarterTurns, SupportBeamDataComparer.MirrorToAxis(activeRenderer.Mirror)).Code;
-        string? metal = null;
-        if (expected.FirstCodePart() == "lantern" &&
-            activeSchematic.BlockEntities.TryGetValue(target.LocalIndex, out var payload))
-            metal = BlockEntityCapture.Decode(payload)?.GetString("material");
+        var (block, metal) = PlacementMaterial(target);
+        var expected = block.Code;
+        // A generic chiseledblock code doesn't identify a shape. Leave base placement and tool clicks native.
+        if (activeTracker?.CarvingAt(selection.Position, activeRenderer.VisibleLayers) != null &&
+            !MaterialIcon.MatchesProjectedStack(held, expected, metal)) return false;
         capi.Logger.Debug("[buildwright] Auto-place {0}: target={1}, actual={2}, expected={3}, hit={4} {5}",
             activeName, selection.Position, target.Actual.Code, expected, hit?.Position, hit?.Face);
         if (!ProjectionPlacement.SelectMaterial(player.InventoryManager, capi.Network.SendPacketClient, expected, metal))
@@ -1667,6 +1781,9 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void CloseWorkspace()
     {
+        chiselNameDialog?.TryClose();
+        chiselNameDialog?.Dispose();
+        chiselNameDialog = null;
         workspaceDialog?.TryClose();
         workspaceDialog?.Dispose();
         workspaceDialog = null;
@@ -2303,6 +2420,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void ClearTracker()
     {
+        placementHint = null;
         progressHudHidden = false;
         if (activeHud != null)
         {

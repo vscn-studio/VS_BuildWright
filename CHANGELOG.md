@@ -1,3 +1,15 @@
+# Buildwright 1.0.9
+
+## 中文
+
+- 锁定投影后，右下角会提示准星所指方块需要的材料和放置步骤。雕刻引导会显示底材、工具、弓形架操作和体素差异。
+- 按 Ctrl+Shift+K 为准星下的雕刻投影或手持雕刻方块命名，确认后保存到 ChiselTools 作品集。导出保留投影旋转、镜像和材质顺序，已有同名作品不会被覆盖。
+
+## English
+
+- The lower-right HUD shows materials and placement steps for the aimed cell of a locked projection. Carving hints include the base block, tools, pantograph instructions and voxel differences.
+- Press Ctrl+Shift+K to name the projected or held carving, then confirm to save it to the ChiselTools portfolio. Exports preserve projected rotation, mirroring and material order. Existing files are protected from overwrites.
+
 # Buildwright 1.0.8
 
 ## 中文

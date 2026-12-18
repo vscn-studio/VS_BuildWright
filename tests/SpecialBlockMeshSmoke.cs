@@ -55,6 +55,7 @@ internal static class SpecialBlockMeshSmoke
             Lang.DefaultLocale = locale;
             Lang.ChangeLanguage(locale);
             PlacedMaterialNames();
+            PlacementHints();
             var path = Environment.GetEnvironmentVariable("BUILDWRIGHT_VSROOFING_ASSEMBLY");
             var roofType = File.Exists(path) ? Assembly.LoadFrom(path).GetType("VSRoofing.RoofBlock")! : typeof(Block);
             foreach (var (side, direction) in new[] { ("east", "东"), ("south", "南"), ("west", "西"), ("north", "北") })
@@ -118,6 +119,42 @@ internal static class SpecialBlockMeshSmoke
             Check(name == "土橙色陶瓷油灯" && lamp.Id == 43518, $"Oil lamp inventory name: {name}");
         }
         Console.WriteLine("Lantern, fence and oil lamp names passed using the game's Chinese translations.");
+    }
+
+    private static void PlacementHints()
+    {
+        var pine = new Block { BlockId = 1, Code = new("game:log-grown-pine-ud") };
+        var stone = new Block { BlockId = 2, Code = new("game:rock-granite") };
+        var world = Proxy<IWorldAccessor>((method, args) => method.Name switch
+        {
+            "GetBlock" => (int)args[0]! == 1 ? pine : stone,
+            _ => throw new NotSupportedException(method.Name)
+        });
+        static string Text(BuildwrightControlHudSnapshot hint) =>
+            string.Join(" ", hint.Lines.SelectMany(line => line.Segments).Select(part => part.Text));
+        Check(Text(PlacementGuide.BlockHint(pine, null, null, false)).Contains("松树原木") &&
+            Text(PlacementGuide.BlockHint(pine, null, new ItemStack(pine), false)).Contains("已手持") &&
+            Text(PlacementGuide.BlockHint(pine, null, null, true)).Contains("自动"), "Placement item and mode hints");
+        var stack = new ItemStack(new Block { BlockId = 3, Code = new("game:chiseledblock") });
+        MaterialIcon.ApplyChiselPreview(stack, new ChiselVoxelData
+        {
+            BlockIds = [1, 2], VoxelCuboids = [0x00ff7000, 0x01fff008]
+        });
+        var carving = BlueprintItemModelExport.ReadChiselAttributes(stack.Attributes, new Int3())!;
+        var shape = ChiselPortfolio.Create(carving, id => world.GetBlock(id).Code.ToString())!;
+        var vanilla = Text(PlacementGuide.CarvingHint(world, carving, shape, true, false, null, null, null, null));
+        Check(vanilla.Contains("松树原木") && vanilla.Contains("凿子") && !vanilla.Contains(".pf"), "Vanilla carving tools");
+        var panto = new ItemStack(new Item(5) { Code = new("chiseltools:pantograph-steel") });
+        string Hint(string? saved = "屋檐") => Text(PlacementGuide.CarvingHint(world, carving, shape, false, true, panto, null, "K", "P", saved));
+        Check(Hint(null).Contains("命名") && !Hint(null).Contains(".pf"), "Prompt for a name before loading");
+        Check(Hint().Contains(".pf load 屋檐"), "Load the shape by its given name");
+        Check(Hint("屋檐 东").Contains("屋檐 东") && !Hint("屋檐 东").Contains(".pf"), "Use the browser for multi-word names");
+        panto.Attributes.SetBytes("copiedblockvoxels", shape.Voxels);
+        Check(Hint().Contains(".pf load "), "A matching shape alone does not match the palette");
+        panto.Attributes.SetBytes("copiedmateriallist", shape.Materials);
+        Check(Hint().Contains("粘贴形状和材料") && !Hint().Contains(".pf"), "Loaded pantograph paste mode");
+        panto.Attributes.SetBool("materialpasteok", false);
+        Check(Hint().Contains("仅粘贴形状"), "Respect ChiselTools material paste restrictions");
     }
 
     private static void StoredMaterials()

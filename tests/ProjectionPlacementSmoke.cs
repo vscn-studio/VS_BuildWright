@@ -8,6 +8,7 @@ internal static class ProjectionPlacementSmoke
 {
     public static void Run()
     {
+        _ = ProjectionPlacement.CreateCursorRay();
         var cube = new Cuboidf(0, 0, 0, 1, 1, 1);
         var pine = new Block { BlockId = 1, Code = new("game:log-grown-pine-ud"), CollisionBoxes = [cube] };
         var wall = new Block { BlockId = 2, Code = new("game:rock-granite"), SelectionBoxes = [cube] };

@@ -6,7 +6,7 @@
     "VSCN-Studio"
   ],
   "description": "Authoritative server-side world operations for Buildwright.",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "side": "Server",
   "requiredOnClient": false,
   "requiredOnServer": true,

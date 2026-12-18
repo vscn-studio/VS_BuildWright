@@ -2,7 +2,7 @@
 
 Buildwright is a blueprint, projection, and build-progress mod for Vintage Story 1.22–1.23-pre.1. The client manages blueprints, projections, and model exports; the companion server component performs world operations that require server authority.
 
-Current open-source version: `1.0.8`. [Release notes](CHANGELOG.md)
+Current open-source version: `1.0.9`. [Release notes](CHANGELOG.md)
 
 ## Features
 
@@ -23,12 +23,22 @@ Current open-source version: `1.0.8`. [Release notes](CHANGELOG.md)
 
 A Release build produces packages for Vintage Story 1.22–1.23-pre.1:
 
-- `artifacts/buildwright-1.0.8.zip` for the client `Mods` directory.
-- Install `artifacts/buildwrightserver-1.0.8.zip` for server-assisted bulk world operations, including in single-player.
+- `artifacts/buildwright-1.0.9.zip` for the client `Mods` directory.
+- Install `artifacts/buildwrightserver-1.0.9.zip` for server-assisted bulk world operations, including in single-player.
 
 Projection auto-placement only needs the client mod. Enable the cube with a downward arrow on the bottom workbench toolbar, then right-click a projected block within reach. Each click places one block. Survival players need matching materials and permission to build at that location.
 
 Do not extract both ZIPs into one directory, and remove older packages with the same mod id before installing an update.
+
+## Placement hints and the ChiselTools portfolio
+
+Lock the projection and aim at a cell within reach. The lower-right HUD shows the required block and the next step. For a carving, place the indicated base, then start carving with a chisel and an offhand hammer. Hold a chisel to see voxel differences. Ctrl+Shift+L hides placement hints along with the progress panel.
+
+1. Aim at a locked projected carving, or look away and hold a carved block in your main hand. Press **Ctrl+Shift+K**, enter a name and click Save or press Enter. Esc cancels. If a name is taken, the dialog asks for a different name and preserves the existing file.
+2. Hold a ChiselTools pantograph and load the shape by name, for example `.pf load GraniteEaves`. For names with spaces, hold a pantograph that already contains a shape and press **P** to select the entry from the portfolio.
+3. Aim at the prepared carved block, select “Paste shape only” and right-click. For multiple materials, gather the required blocks and use “Paste shape and materials” when allowed by ChiselTools. Check the result against the voxel guide.
+
+Files in the game data folder’s `chiselportfolio` directory use the entered name and contain the oriented voxel shape, material order and block codes. Decorations, container contents and door behavior are excluded. Vanilla hints and file export work without ChiselTools.
 
 ## Building
 
@@ -44,7 +54,7 @@ dotnet build -c Release --no-restore -p:VINTAGE_STORY=$env:VINTAGE_STORY
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.8
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.9
 ```
 
 The Vintage Story Blockbench plugin at v0.12.4 resolves vanilla textures from an exported plugin JSON file. Development revision `60e9c10` infers the domain of unprefixed textures from the Shape file's directory, so the check below places the survival fixtures in `assets/survival/shapes/`. The `.bbmodel` export embeds textures and can be opened from any directory.

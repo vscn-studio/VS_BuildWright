@@ -2,7 +2,7 @@
 
 Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建造进度模组。客户端提供蓝图管理、投影和模型导出，服务端组件负责需要服务器权限的世界操作。
 
-当前开源版本：`1.0.8`。[更新日志](CHANGELOG.md)
+当前开源版本：`1.0.9`。[更新日志](CHANGELOG.md)
 
 ## 功能
 
@@ -23,12 +23,22 @@ Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建�
 
 Release 构建会生成可用于 Vintage Story 1.22–1.23-pre.1 的共用包：
 
-- `artifacts/buildwright-1.0.8.zip`：放入客户端 `Mods` 目录。
-- `artifacts/buildwrightserver-1.0.8.zip` 用于需要服务端支持的批量世界操作，单人游戏使用这些操作时也需要安装。
+- `artifacts/buildwright-1.0.9.zip`：放入客户端 `Mods` 目录。
+- `artifacts/buildwrightserver-1.0.9.zip` 用于需要服务端支持的批量世界操作，单人游戏使用这些操作时也需要安装。
 
 投影自动放置只需客户端模组。开启工作台底栏的向下箭头方块按钮后，对准可触及的投影方块右键，每次放置一格。生存模式可用，仍需有对应材料和当地建造权限。
 
 不要把两个 ZIP 解压到同一个目录，也不要同时保留同一 modid 的旧包。
+
+## 放置提示与 ChiselTools 作品集
+
+锁定投影后，对准触及范围内的投影格，右下角会显示方块名称和放置方法。雕刻格会提示先放哪种底材，再用主手凿子和副手锤子开始雕刻。拿起凿子可以查看原有的体素差异图。按 Ctrl+Shift+L 可随进度面板隐藏放置提示。
+
+1. 对准已锁定的雕刻投影，或移开准星并手持雕刻方块。按 **Ctrl+Shift+K** 打开命名窗口，输入雕刻方块名称，点击“保存”或按回车确认。按 Esc 取消。同名作品会保留，窗口会提示你换个名称。
+2. 手持 ChiselTools 弓形架，用作品名载入，例如 `.pf load 花岗岩屋檐`。名称中有空格时，请使用已有形状的弓形架，按 **P** 在作品集中选择同名作品。
+3. 对准已开始雕刻的底材，选择“仅粘贴形状”并右键。多材质作品可按模组规则备齐材料，选择“粘贴形状和材料”。粘贴后用差异图核对。
+
+作品保存在游戏数据目录的 `chiselportfolio` 下，文件名与作品名一致。作品包含当前朝向的体素形状、材质顺序和方块代码。装饰、容器内容和门的交互状态不随作品导出。未安装 ChiselTools 时仍可查看原版引导并导出文件。
 
 ## 构建
 
@@ -44,7 +54,7 @@ dotnet build -c Release --no-restore -p:VINTAGE_STORY=$env:VINTAGE_STORY
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.8
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.9
 ```
 
 Blockbench 插件 v0.12.4 可以直接从导出目录解析插件 JSON 使用的原版纹理。开发分支 `60e9c10` 根据 Shape 文件的目录推断无前缀的纹理属于哪个资源域，因此下面的测试将生存模式样例放在 `assets/survival/shapes/`。需要在任意目录打开带材质的工程时，可使用编辑器导出的 `.bbmodel`。

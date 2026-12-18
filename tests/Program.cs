@@ -440,6 +440,7 @@ try
         }
     };
     CheckCarvingGuide();
+    CheckPortfolio(root, canonicalChisel);
     ProjectionPlacementSmoke.Run();
     var classifiedSnapshot = ChiselVoxelComparer.CreateSnapshot(classifiedExpected);
     var classifiedDiff = ChiselVoxelComparer.GetDifferences(classifiedSnapshot, classifiedActual);
@@ -890,4 +891,53 @@ try
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void CheckPortfolio(string root, ChiselVoxelData source)
+{
+    var target = ChiselTransforms.Transform(source, 1, MirrorAxis.X);
+    string[] codes = ["game:rock-granite", "game:rock-basalt"];
+    string? Resolve(int id) => id switch { 101 => codes[0], 202 => codes[1], _ => null };
+    var shape = ChiselPortfolio.Create(target, Resolve)!;
+    Assert(shape.ContentKey != ChiselPortfolio.Create(source, Resolve)!.ContentKey, "Respect projected rotation and mirror");
+    var folder = Directory.CreateDirectory(Path.Combine(root, ChiselPortfolio.DirectoryName)).FullName;
+    foreach (var badName in new[] { "", " ", "..", "../bad", @"..\bad", "NUL", "LPT1.txt", "foo.", "a:b", "test.vox", new string('字', 86) })
+        Assert(!ChiselPortfolio.ValidName(badName), $"Invalid portfolio name: {badName}");
+    Assert(!Directory.EnumerateFileSystemEntries(folder).Any(), "Preparing a shape must not save it");
+    const string name = "花岗岩屋檐 东";
+    Assert(shape.TrySave(folder, name), "Save under the entered name");
+    var path = Path.Combine(folder, name);
+    var xml = System.Xml.Linq.XElement.Load(path);
+    var voxels = Convert.FromBase64String(xml.Element("voxeldata")!.Value);
+    var materials = Convert.FromBase64String(xml.Element("matdata")!.Value);
+    Assert(xml.Name == "PantographData" && (string?)xml.Element("name") == name &&
+        xml.Element("blockcodes")!.Elements("string").Select(x => x.Value).SequenceEqual(codes) &&
+        SerializerUtil.Deserialize<List<uint>>(voxels).SequenceEqual(target.VoxelCuboids) &&
+        SerializerUtil.Deserialize<List<int>>(materials).SequenceEqual(target.BlockIds) &&
+        SerializerUtil.Deserialize<int[]>(materials).SequenceEqual(target.BlockIds),
+        "Portfolio browser and load command must recover the same geometry and ordered palette");
+    if (Environment.GetEnvironmentVariable("BUILDWRIGHT_CHISELTOOLS_ASSEMBLY") is { Length: > 0 } dll)
+    {
+        var type = System.Reflection.Assembly.LoadFrom(dll).GetType("chisel.src.PantographData", true)!;
+        using var reader = File.OpenText(path);
+        var data = new System.Xml.Serialization.XmlSerializer(type).Deserialize(reader)!;
+        Assert((string?)type.GetField("name")!.GetValue(data) == name &&
+            ((byte[])type.GetField("voxeldata")!.GetValue(data)!).SequenceEqual(voxels) &&
+            ((byte[])type.GetField("matdata")!.GetValue(data)!).SequenceEqual(materials) &&
+            ((string[])type.GetField("blockcodes")!.GetValue(data)!).SequenceEqual(codes),
+            "ChiselTools must be able to read a Buildwright portfolio entry");
+        Console.WriteLine("Portfolio XML passed using " + type.Assembly.FullName);
+    }
+    target.BlockIds = [32, 54];
+    var remapped = ChiselPortfolio.Create(target, id => id == 32 ? codes[0] : codes[1])!;
+    Assert(shape.ContentKey == remapped.ContentKey && !remapped.TrySave(folder, name), "Do not overwrite an existing shape");
+    Assert(remapped.TrySave(folder, "屋檐") && Directory.GetFiles(folder).Length == 2, "Allow a second name for the same shape");
+    File.WriteAllText(path, "<other/>");
+    Assert(!shape.TrySave(folder, name) && File.ReadAllText(path) == "<other/>", "Do not replace an unrelated portfolio file");
+    Assert(ChiselPortfolio.Create(target, Resolve) == null, "Reject unknown palette entries");
+    target.BlockIds = [101];
+    Assert(ChiselPortfolio.Create(target, Resolve) == null, "Reject cuboids outside the palette");
+    target.VoxelCuboids = [0x0000000fu];
+    Assert(ChiselPortfolio.Create(target, Resolve) == null, "Reject inverted cuboids");
+    Console.WriteLine("Chisel portfolio round trip passed.");
 }

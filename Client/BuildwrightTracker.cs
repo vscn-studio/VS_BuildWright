@@ -35,6 +35,8 @@ internal sealed class BuildwrightTracker : IDisposable
     private readonly HashSet<(int X, int Y, int Z)> unavailableCarvings = [];
     private ChiselGuide? guide;
     private ChiselVoxelData? lastSource;
+    private ChiselVoxelData? portfolioSource;
+    private ChiselPortfolio? portfolio;
     private (int X, int Y, int Z)? lastTarget;
     internal BuildwrightControlHudSnapshot? GuideHint => chiselDiffRenderer.Hint;
     internal bool HasCarvings => expectedChisel.Count > 0;
@@ -296,19 +298,49 @@ internal sealed class BuildwrightTracker : IDisposable
         return focused;
     }
 
+    internal ChiselVoxelData? CarvingAt(BlockPos? pos, int layers)
+    {
+        if (pos == null || pos.dimension != origin.dimension ||
+            !expectedChisel.TryGetValue((pos.X, pos.Y, pos.Z), out var target)) return null;
+        var local = target.Position;
+        return local.Y < layers && Clip?.Invoke(local.X, local.Y, local.Z) != false ? target : null;
+    }
+
+    internal ChiselPortfolio? PortfolioFor(BlockPos pos, ChiselVoxelData target)
+    {
+        if (unavailableCarvings.Contains((pos.X, pos.Y, pos.Z))) return null;
+        if (portfolioSource != target)
+        {
+            portfolio = ChiselPortfolio.Create(target, capi.World);
+            portfolioSource = target;
+        }
+        return portfolio;
+    }
+
     private bool TryFocus()
     {
         if (disposed || !HasCarvings || capi.World.Player is not { } player ||
             player.CurrentBlockSelection is not { Position: { } pos, Face: not null, HitPosition: not null } selection ||
             pos.dimension != origin.dimension) return false;
-        var key = (pos.X, pos.Y, pos.Z);
-        if (unavailableCarvings.Contains(key) || !expectedChisel.TryGetValue(key, out var target) || target.Position.Y >= visibleLayers ||
-            Clip?.Invoke(target.Position.X, target.Position.Y, target.Position.Z) == false ||
+        if (unavailableCarvings.Contains((pos.X, pos.Y, pos.Z)) || CarvingAt(pos, visibleLayers) is not { } target ||
             ChiselBrush.Active(player, selection) is not { } brush) return false;
         var accessor = capi.World.BlockAccessor;
-        var entity = accessor.GetBlockEntity(pos);
-        var micro = entity as BlockEntityMicroBlock;
+        var micro = accessor.GetBlockEntity(pos) as BlockEntityMicroBlock;
         if (micro == null && accessor.GetBlock(pos) is not { Id: > 0 }) return false;
+        if (GuideFor(pos, target, micro) is not { } current) return false;
+        Cuboidf? box = null;
+        if (brush is { Paint: false, Size: > 0 } && micro is BlockEntityChisel chisel && chisel.DetailingMode)
+        {
+            var boxes = chisel.GetSelectionBoxes(accessor, pos, player);
+            if (boxes != null && (uint)selection.SelectionBoxIndex < boxes.Length) box = boxes[selection.SelectionBoxIndex];
+        }
+        chiselDiffRenderer.Focus(selection, current, brush, brush.Target(selection, box));
+        return true;
+    }
+
+    internal ChiselGuide? GuideFor(BlockPos pos, ChiselVoxelData target, BlockEntityMicroBlock? micro)
+    {
+        var key = (pos.X, pos.Y, pos.Z);
         // A chisel can mutate its block entity without replacing the block or raising BlockChanged.
         bool unchanged = lastTarget == key && lastSource != null && micro?.VoxelCuboids != null &&
             micro.BlockIds != null && lastSource.BlockIds.AsSpan().SequenceEqual(micro.BlockIds) &&
@@ -317,7 +349,7 @@ internal sealed class BuildwrightTracker : IDisposable
         {
             var source = micro == null ? CaptureWholeBlock(pos) :
                 BlockEntityCapture.TryCaptureChisel(micro, target.Position, false);
-            if (source == null) return false;
+            if (source == null) return null;
             if (lastTarget != key || lastSource == null || !lastSource.BlockIds.SequenceEqual(source.BlockIds)
                 || !lastSource.VoxelCuboids.SequenceEqual(source.VoxelCuboids))
             {
@@ -327,22 +359,15 @@ internal sealed class BuildwrightTracker : IDisposable
                     expectedChiselSnapshots.Clear();
                     expectedChiselSnapshots[key] = ChiselVoxelComparer.CreateSnapshot(target);
                 }
-                if (!expectedChiselSnapshots.TryGetValue(key, out var wanted)) return false;
-                if (!live.IsValid || !wanted.IsValid) return false;
+                if (!expectedChiselSnapshots.TryGetValue(key, out var wanted)) return null;
+                if (!live.IsValid || !wanted.IsValid) return null;
                 guide = new ChiselGuide(wanted, live);
                 lastTarget = key;
                 lastSource = source;
                 chiselComparisons.Remove(key);
             }
         }
-        Cuboidf? box = null;
-        if (brush is { Paint: false, Size: > 0 } && micro is BlockEntityChisel chisel && chisel.DetailingMode)
-        {
-            var boxes = chisel.GetSelectionBoxes(accessor, pos, player);
-            if (boxes != null && (uint)selection.SelectionBoxIndex < boxes.Length) box = boxes[selection.SelectionBoxIndex];
-        }
-        chiselDiffRenderer.Focus(selection, guide!, brush, brush.Target(selection, box));
-        return true;
+        return guide;
     }
 
     private void CompareSpecialData()
