@@ -1,5 +1,6 @@
 using Buildwright.Client;
 using Buildwright.Core;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
 using static SpecialBlockMeshSmoke;
@@ -9,6 +10,7 @@ internal static class ProjectionPlacementSmoke
     public static void Run()
     {
         _ = ProjectionPlacement.CreateCursorRay();
+        CloseProjection();
         var cube = new Cuboidf(0, 0, 0, 1, 1, 1);
         var pine = new Block { BlockId = 1, Code = new("game:log-grown-pine-ud"), CollisionBoxes = [cube] };
         var wall = new Block { BlockId = 2, Code = new("game:rock-granite"), SelectionBoxes = [cube] };
@@ -46,6 +48,55 @@ internal static class ProjectionPlacementSmoke
         if (Environment.GetEnvironmentVariable("BUILDWRIGHT_TEST_PINE_COLUMN") is { Length: > 0 } path)
             PineColumn(path, world);
         Console.WriteLine("Auto-place passed for native hits, air, walls, visibility, inventory priority and swap packets.");
+    }
+
+    private static void CloseProjection()
+    {
+        var registered = new HashSet<IRenderer>();
+        var events = Proxy<IClientEventAPI>((method, args) =>
+        {
+            switch (method.Name)
+            {
+                case "RegisterRenderer": registered.Add((IRenderer)args[0]!); break;
+                case "UnregisterRenderer": registered.Remove((IRenderer)args[0]!); break;
+                case "add_BlockChanged": case "remove_BlockChanged": break;
+                default: throw new NotSupportedException(method.Name);
+            }
+            return null;
+        });
+        var api = Proxy<ICoreClientAPI>((method, _) => method.Name == "get_Event"
+            ? events : throw new NotSupportedException(method.Name));
+        var mod = new BuildwrightModSystem();
+        System.Reflection.FieldInfo Field(string name) => typeof(BuildwrightModSystem).GetField(name,
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var selection = (SelectionState)Field("selection").GetValue(mod)!;
+        var origin = new BlockPos(3, 4, 5, 0);
+        selection.SetCorner1(origin, BlockFacing.NORTH);
+        selection.SetCorner2(origin.AddCopy(1, 1, 1));
+        var schematic = new BlockSchematic();
+        BuildwrightGhostRenderer Ghost() => new(api, new BuildwrightGhostMesh(api, schematic, .3f),
+            origin, new(), null, 64);
+        var ghost = Ghost();
+        Field("activeRenderer").SetValue(mod, ghost);
+        Field("activeName").SetValue(mod, "house");
+        ghost.Place();
+        Field("activeTracker").SetValue(mod, new BuildwrightTracker(api, schematic, "house", new(),
+            origin, 0, MirrorAxis.None, MatchingMode.Loose));
+        Field("toolMoveRenderer").SetValue(mod, Ghost());
+        Check(mod.GetWorkspaceState().MovePreview, "Identify a move preview separately from the locked projection");
+        mod.WorkspaceCloseProjection();
+        Check(mod.GetWorkspaceState() is { MovePreview: false, GhostLocked: true, HasTracker: true } &&
+            registered.Count == 3, "Cancelling a move preview must keep the underlying projection and its guides");
+        mod.WorkspaceCloseProjection();
+        Check(mod.GetWorkspaceState() is { HasGhost: false, HasTracker: false, BlueprintName: null, SelectionCells: 8 } &&
+            registered.Count == 0, "Closing a locked projection must release renderers and keep both corners");
+        Field("activeRenderer").SetValue(mod, Ghost());
+        mod.WorkspaceClearSelection();
+        Check(mod.GetWorkspaceState() is { HasSelection: false, HasGhost: true, GhostLocked: false },
+            "Deselecting must keep a floating projection");
+        mod.WorkspaceCloseProjection();
+        Check(registered.Count == 0, "Closing a floating projection must release the renderer");
+        mod.Dispose();
     }
 
     private static void PineColumn(string path, IBlockAccessor world)
@@ -87,6 +138,7 @@ internal static class ProjectionPlacementSmoke
             {
                 case "get_Count": return slots.Length;
                 case "get_Item": return slots[(int)args[0]!];
+                case "GetEnumerator": return ((IEnumerable<ItemSlot>)slots).GetEnumerator();
                 case "TryFlipItems":
                     Check(slots == hot && (int)args[0]! == active && args[1] == bag[0], "Incorrect swap destination");
                     (hot[active].Itemstack, bag[0].Itemstack) = (bag[0].Itemstack, hot[active].Itemstack);
@@ -109,6 +161,10 @@ internal static class ProjectionPlacementSmoke
             Check(p == packet, "Send the native inventory swap packet");
             sent++;
         }, expected, null);
+        Check(PantographCarving.MissingMaterial([1, 3, 4], [1], manager) == 4 &&
+            PantographCarving.MissingMaterial([1, 3], [1], manager) == null &&
+            PantographCarving.MissingMaterial([1, 4], [1, 4], manager) == null &&
+            hot[1].StackSize == 1 && bag[0].StackSize == 1, "Preflight materials without consuming any");
         Check(!Select() && active == 0 && sent == 0, "Cancelled slot switch must stop placement");
         cancel = false;
         Check(Select() && active == 1 && sent == 0, "Prefer the hotbar over the bag");

@@ -154,6 +154,9 @@ try
         "Tool hints must use the game's text and status color palette");
     Assert(BuildwrightWorkspaceDialog.PlaceSidePanel(1920, 1080, 0, []).Y == 68,
         "Wide screens must reserve only the compact icon toolbar height");
+    var narrow = BuildwrightWorkspaceDialog.PlaceSidePanel(1100, 720, 0, []);
+    Assert(narrow.Y + 48 + narrow.Capacity * 38 <= 720 - BuildwrightWorkspaceDialog.BottomClearance,
+        "The side panel must leave room for the close projection button on the extended toolbar");
     var planks = new Block { Code = new AssetLocation("game:planks-oak-ud"), CreativeInventoryTabs = ["general"] };
     var shelf = new Block { Code = new AssetLocation("game:shelf-normal-east"), CreativeInventoryTabs = ["general"] };
     var inventory = MaterialIcon.IndexInventoryBlocks([planks, shelf]);

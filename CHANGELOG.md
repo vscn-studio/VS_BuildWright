@@ -1,3 +1,19 @@
+# Buildwright 1.0.10
+
+## 中文
+
+- **弓形架一键雕刻**。锁定投影并放好底材，手持 ChiselTools 弓形架对准底材，按一次 Ctrl+Shift+J 并保持瞄准。每次雕刻一格，会替换弓形架内的形状，无需保存作品。Ctrl+Shift+K 仍用于命名并保存到作品集。
+- **生存模式提示**。右下角显示雕刻快捷键。多材质雕刻会先检查快捷栏和背包中的对应方块，缺料时提示所需材质。底材转换期间移开准星或更换工具会停止后续粘贴。
+- **关闭投影**。在工作台底栏或“投影工具”页点击“关闭投影”，也可以输入 `.bw close`。关闭固定或跟随准星的投影会保留选区和世界方块。移动预览可以单独取消。
+- **操作说明**。按钮和确认提示明确区分取消选区、删除蓝图文件和删除世界方块。窄屏下的侧栏为底部按钮留出空间。
+
+## English
+
+- **One-key pantograph carving.** Lock the projection and place the base block. Aim a ChiselTools pantograph at it, press Ctrl+Shift+J once and keep aiming. This carves one cell and replaces the copied shape on the tool without saving a file. Ctrl+Shift+K still opens the naming dialog for portfolio exports.
+- **Survival guidance.** The lower-right HUD shows the carving shortcut. For multi-material shapes, Buildwright checks your hotbar and backpack and identifies missing blocks. Looking away or switching tools during conversion stops the pending paste.
+- **Close projection.** Use the bottom toolbar, projection panel or `.bw close` to dismiss a locked or floating projection while keeping your selection and world blocks. You can cancel a move preview separately.
+- **Clearer controls.** Button labels and confirmations distinguish deselecting a region, deleting a blueprint file and removing world blocks. On narrow screens, the side panel leaves room for the bottom toolbar.
+
 # Buildwright 1.0.9
 
 ## 中文

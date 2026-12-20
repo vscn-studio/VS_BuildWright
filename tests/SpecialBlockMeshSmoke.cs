@@ -145,6 +145,17 @@ internal static class SpecialBlockMeshSmoke
         var vanilla = Text(PlacementGuide.CarvingHint(world, carving, shape, true, false, null, null, null, null));
         Check(vanilla.Contains("松树原木") && vanilla.Contains("凿子") && !vanilla.Contains(".pf"), "Vanilla carving tools");
         var panto = new ItemStack(new Item(5) { Code = new("chiseltools:pantograph-steel") });
+        Check(PantographCarving.IsPantograph(panto) &&
+            !PantographCarving.IsPantograph(new ItemStack(new Item(6) { Code = new("chiseltools:doortool-steel") })),
+            "Only pantographs offer direct carving");
+        var direct = Text(PlacementGuide.CarvingHint(world, carving, shape, false, false, panto, null, "K", "P", "屋檐", "F8"));
+        Check(direct.Contains("F8") && direct.Contains("一键雕刻") && !direct.Contains("凿子") &&
+            !direct.Contains(".pf"), "Show the bound key instead of instructions for a different tool");
+        var first = Text(PlacementGuide.CarvingHint(world, carving, shape, true, false, null, null, "K", "P", null, "F8"));
+        Check(first.Contains("松树原木") && first.Contains("弓形架") && first.Contains("F8") && first.Contains("命名"),
+            "Explain direct carving alongside named portfolio export before the base is placed");
+        if (Environment.GetEnvironmentVariable("BUILDWRIGHT_CHISELTOOLS_ASSEMBLY") is { Length: > 0 } dll)
+            PantographSmoke.Run(Assembly.LoadFrom(dll), pine, stone, carving, shape);
         string Hint(string? saved = "屋檐") => Text(PlacementGuide.CarvingHint(world, carving, shape, false, true, panto, null, "K", "P", saved));
         Check(Hint(null).Contains("命名") && !Hint(null).Contains(".pf"), "Prompt for a name before loading");
         Check(Hint().Contains(".pf load 屋檐"), "Load the shape by its given name");

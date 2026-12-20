@@ -34,6 +34,7 @@ public sealed class BuildwrightModSystem : ModSystem
     private WorldOperationService? worldOperations;
     private BuildwrightWorkspaceDialog? workspaceDialog;
     private ChiselNameDialog? chiselNameDialog;
+    private readonly PantographCarving pantograph = new();
     private readonly Dictionary<string, string> portfolioNames = new();
     private BuildwrightGhostMesh? activeMesh;
     private BuildwrightGhostRenderer? activeRenderer;
@@ -65,6 +66,7 @@ public sealed class BuildwrightModSystem : ModSystem
     private BlockPos? toolMoveTarget;
     private BlueprintDocument? toolMoveDocument;
     private BuildwrightGhostRenderer? toolMoveRenderer;
+    private BuildwrightGhostRenderer? WorkspaceRenderer => toolMoveRenderer ?? activeRenderer;
     private BlockPos? gridStart;
     private BlockPos? gridEnd;
 
@@ -88,11 +90,12 @@ public sealed class BuildwrightModSystem : ModSystem
         selectionRenderer = new BuildwrightSelectionRenderer(api);
         if (ShouldShowControlHud()) controlHud.TryOpen();
         controlHudTickListener = api.Event.RegisterGameTickListener(OnControlHudTick, 100);
-        api.Logger.Notification("[buildwright] Buildwright 1.0.9 ready (client)");
+        api.Logger.Notification("[buildwright] Buildwright 1.0.10 ready (client)");
     }
 
     private void OnControlHudTick(float dt)
     {
+        if (pantograph.Busy && capi != null) pantograph.Update(capi, activeTracker, activeRenderer, start: false);
         workspaceDialog?.RefreshState();
         placementHint = activeTracker != null && !progressHudHidden && chiselNameDialog?.IsOpened() != true &&
             (workspaceDialog?.IsOpened() != true || workspaceDialog.DialogType == EnumDialogType.HUD) &&
@@ -522,6 +525,8 @@ public sealed class BuildwrightModSystem : ModSystem
         Register(api, "buildwright-layer-up", BuildwrightLang.Get("hotkey.layer-up"), GlKeys.PageUp, () => AdjustLayer(1));
         Register(api, "buildwright-checklist", BuildwrightLang.Get("hotkey.checklist"), GlKeys.L, ToggleHud, true, true);
         Register(api, "buildwright-portfolio", BuildwrightLang.Get("hotkey.portfolio"), GlKeys.K, NameCarving, true, true);
+        Register(api, "buildwright-carve", BuildwrightLang.Get("hotkey.carve"), GlKeys.J,
+            () => pantograph.Update(api, activeTracker, activeRenderer, start: true), true, true);
         Register(api, "buildwright-rotate", BuildwrightLang.Get("hotkey.rotate"), GlKeys.R, () => WorkspaceRotate(1), true, true);
         Register(api, "buildwright-display", BuildwrightLang.Get("hotkey.display"), GlKeys.G, WorkspaceCycleDisplay, true, true);
         Register(api, "buildwright-projection-tool", BuildwrightLang.Get("hotkey.projection-tool"), GlKeys.T, () => WorkspaceOpenTool(BuildwrightWorkspacePage.Projection), true, true);
@@ -824,8 +829,8 @@ public sealed class BuildwrightModSystem : ModSystem
             .HandleWith(_ => { SetCorner(2); return TextCommandResult.Success(); }).EndSub();
         root.BeginSub("status").WithDesc("Show selection or active build status")
             .HandleWith(_ => Status()).EndSub();
-        root.BeginSub("clear").WithDesc("Clear selection")
-            .HandleWith(_ => { ClearMovePreview(); selection.Clear(); ClearHighlights(); return TextCommandResult.Success("[Buildwright] " + BuildwrightLang.Get("chat.selection-cleared")); }).EndSub();
+        root.BeginSub("clear").WithDesc("Deselect the region without removing world blocks")
+            .HandleWith(_ => { WorkspaceClearSelection(); return TextCommandResult.Success("[Buildwright] " + BuildwrightLang.Get("chat.selection-cleared")); }).EndSub();
         root.BeginSub("grow").WithDesc("Grow selection: direction amount")
             .WithArgs(parsers.Word("direction"), parsers.OptionalInt("amount", 1))
             .HandleWith(args => Resize(args, true)).EndSub();
@@ -903,6 +908,8 @@ public sealed class BuildwrightModSystem : ModSystem
         root.BeginSub("restore").WithDesc("Restore the rolling backup")
             .WithArgs(parsers.Word("name"))
             .HandleWith(RestoreCommand).EndSub();
+        root.BeginSub("close").WithDesc("Close the current projection or move preview and keep the selection")
+            .HandleWith(_ => { WorkspaceCloseProjection(); return TextCommandResult.Success(); }).EndSub();
         root.BeginSub("cancel").WithDesc("Dismiss active ghost and clear selection")
             .HandleWith(_ => { Cancel(); return TextCommandResult.Success(); }).EndSub();
         root.BeginSub("execute").WithDesc("Place the locked blueprint through Buildwright Server; pass confirm")
@@ -911,7 +918,7 @@ public sealed class BuildwrightModSystem : ModSystem
         root.BeginSub("fill").WithDesc("Fill missing blueprint blocks through Buildwright Server; pass confirm")
             .WithArgs(parsers.Word("confirm"))
             .HandleWith(args => ExecuteActiveCommand(args, true, false)).EndSub();
-        root.BeginSub("clear-extra").WithDesc("Clear extra cells inside the locked blueprint volume; pass confirm")
+        root.BeginSub("clear-extra").WithDesc("Place the blueprint and delete extra blocks and fluids in its bounds. Pass confirm.")
             .WithArgs(parsers.Word("confirm"))
             .HandleWith(args => ExecuteActiveCommand(args, false, true)).EndSub();
         root.BeginSub("clone").WithDesc("Clone selected region by dx dy dz through Buildwright Server; pass confirm")
@@ -1161,15 +1168,15 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void TogglePlace()
     {
-        if (config.ToolMode == BuildwrightToolMode.Move)
+        if (toolMoveRenderer != null)
         {
-            if (toolMoveRenderer != null) ToggleMovePreviewPlacement();
-            else capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.tool-requires-move-target"));
+            ToggleMovePreviewPlacement();
             return;
         }
         if (capi == null || activeRenderer == null || activeSchematic == null || activeName == null)
         {
-            capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost"));
+            capi?.ShowBuildwrightError(BuildwrightLang.Get(config.ToolMode == BuildwrightToolMode.Move
+                ? "chat.tool-requires-move-target" : "chat.no-active-ghost"));
             return;
         }
         if (activeRenderer.IsFloating)
@@ -1250,7 +1257,8 @@ public sealed class BuildwrightModSystem : ModSystem
         bool tools = capi.ModLoader.IsModEnabled("chiseltools");
         return PlacementGuide.CarvingHint(capi.World, carving, shape, focus.Empty != null, micro != null, held,
             guide, tools ? HotkeyLabel("buildwright-portfolio", "Ctrl+Shift+K") : null,
-            tools ? HotkeyLabel("portfolio", "P") : null, portfolioNames.GetValueOrDefault(shape.ContentKey));
+            tools ? HotkeyLabel("portfolio", "P") : null, portfolioNames.GetValueOrDefault(shape.ContentKey),
+            tools ? HotkeyLabel("buildwright-carve", "Ctrl+Shift+J") : null, pantograph.Busy);
     }
 
     private void NameCarving()
@@ -1407,7 +1415,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void CycleMirror()
     {
-        var renderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
+        var renderer = WorkspaceRenderer;
         if (renderer == null) { capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost")); return; }
         renderer.CycleMirror();
         if (renderer == toolMoveRenderer) UpdateHighlights();
@@ -1416,7 +1424,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private TextCommandResult RotateCommand(TextCommandCallingArgs args)
     {
-        var renderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
+        var renderer = WorkspaceRenderer;
         if (renderer == null) return TextCommandResult.Error("[Buildwright] " + BuildwrightLang.Get("chat.no-active-ghost"));
         renderer.Rotate(args.ArgCount > 0 ? (int)args[0] : 1);
         if (renderer == toolMoveRenderer) UpdateHighlights();
@@ -1815,7 +1823,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     internal BuildwrightWorkspaceState GetWorkspaceState()
     {
-        var workspaceRenderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
+        var workspaceRenderer = WorkspaceRenderer;
         var selectedDimensions = selection.Dimensions;
         var dimensions = new Int3(selectedDimensions.x, selectedDimensions.y, selectedDimensions.z);
         var cells = (long)dimensions.X * dimensions.Y * dimensions.Z;
@@ -1827,7 +1835,9 @@ public sealed class BuildwrightModSystem : ModSystem
             SelectionCells = cells,
             BlueprintName = activeName,
             HasGhost = workspaceRenderer != null,
+            MovePreview = toolMoveRenderer != null,
             GhostLocked = workspaceRenderer is { IsFloating: false },
+            HudVisible = activeTracker != null && !progressHudHidden,
             AutoPlaceEnabled = config.AutoPlaceEnabled,
             RotationDegrees = (workspaceRenderer?.RotationQuarterTurns ?? 0) * 90,
             Mirror = workspaceRenderer?.Mirror ?? MirrorAxis.None,
@@ -1997,7 +2007,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     internal void WorkspaceRotate(int quarterTurns)
     {
-        var renderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
+        var renderer = WorkspaceRenderer;
         if (renderer == null)
         {
             capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost"));
@@ -2010,7 +2020,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     internal void WorkspaceSetMirror(MirrorAxis mirror)
     {
-        var renderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
+        var renderer = WorkspaceRenderer;
         if (renderer == null)
         {
             capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost"));
@@ -2025,7 +2035,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     internal void WorkspaceMoveRelative(int forward, int right, int up)
     {
-        var renderer = config.ToolMode == BuildwrightToolMode.Move ? toolMoveRenderer : activeRenderer;
+        var renderer = WorkspaceRenderer;
         if (capi == null || renderer == null || renderer.IsFloating)
         {
             capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.lock-before-move"));
@@ -2042,7 +2052,12 @@ public sealed class BuildwrightModSystem : ModSystem
 
     internal void WorkspaceAdjustLayer(int amount) => AdjustLayer(amount);
     internal void WorkspaceToggleHud() => ToggleHud();
-    internal void WorkspaceCancel() => Cancel();
+    internal void WorkspaceCloseProjection()
+    {
+        if (toolMoveRenderer != null) ClearMovePreview();
+        else if (activeRenderer != null) ClearGhost();
+        else capi?.ShowBuildwrightError(BuildwrightLang.Get("chat.no-active-ghost"));
+    }
 
     internal void WorkspaceSetOpacity(string value)
     {
@@ -2384,8 +2399,8 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void AdjustLayer(int amount)
     {
-        if (activeRenderer == null) return;
-        if (amount < 0) activeRenderer.DecreaseLayer(); else activeRenderer.IncreaseLayer();
+        if (WorkspaceRenderer is not { } renderer) return;
+        if (amount < 0) renderer.DecreaseLayer(); else renderer.IncreaseLayer();
     }
 
     private void ToggleHud()
@@ -2420,6 +2435,7 @@ public sealed class BuildwrightModSystem : ModSystem
 
     private void ClearTracker()
     {
+        pantograph.Cancel();
         placementHint = null;
         progressHudHidden = false;
         if (activeHud != null)

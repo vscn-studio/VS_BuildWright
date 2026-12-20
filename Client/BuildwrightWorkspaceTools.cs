@@ -12,9 +12,9 @@ internal sealed partial class BuildwrightWorkspaceDialog
         Line(state.HasSelection ? W("selection-state", state.Dimensions, state.SelectionCells) : W("selection-empty"));
         rows.Add((c, y) =>
         {
-            Button(c, y, 0, 126, W("corner1"), owner.WorkspaceSetCorner1, W("aim-corner", 1));
-            Button(c, y, 132, 126, W("corner2"), owner.WorkspaceSetCorner2, W("aim-corner", 2));
-            Icon(c, 276, y, "trash-can", W("clear-selection"), owner.WorkspaceClearSelection);
+            Button(c, y, 0, 86, W("corner1"), owner.WorkspaceSetCorner1, W("aim-corner", 1));
+            Button(c, y, 92, 86, W("corner2"), owner.WorkspaceSetCorner2, W("aim-corner", 2));
+            Button(c, y, 184, 112, W("deselect"), owner.WorkspaceClearSelection, W("clear-selection"));
         });
     }
 
@@ -47,10 +47,21 @@ internal sealed partial class BuildwrightWorkspaceDialog
 
     private void ProjectionRows()
     {
-        Line(state.BlueprintName ?? W("blueprint-empty"));
+        if (!state.HasGhost)
+        {
+            Line(W("projection-empty"));
+            rows.Add((c, y) => Button(c, y, 0, Width, W("open-library"), () => ShowPage(BuildwrightWorkspacePage.Library)));
+            return;
+        }
+        Line(state.MovePreview ? W("move-preview") : state.BlueprintName ?? W("blueprint-empty"));
         rows.Add((c, y) =>
         {
-            string status = state.HasGhost ? W(state.GhostLocked ? "locked" : "following") + $"   {state.RotationDegrees}°" : W("projection-empty");
+            Button(c, y, 0, 145, LockAction, owner.WorkspaceTogglePlacement, Shortcut(LockAction, "place"));
+            CloseProjectionButton(c, y, 151, 145);
+        });
+        rows.Add((c, y) =>
+        {
+            string status = W(state.GhostLocked ? "locked" : "following") + $"   {state.RotationDegrees}°";
             Label(c, y, status, 0, 194);
             Button(c, y, 200, 96, "180°", () => owner.WorkspaceRotate(2), W("rotate-180"));
         });
@@ -72,6 +83,22 @@ internal sealed partial class BuildwrightWorkspaceDialog
                 Button(c, y, 170 + ((int)axis - 1) * 44, 38, axis.ToString(), () => owner.WorkspaceSetMirror(axis),
                     W("mirror") + " " + axis, state.Mirror == axis);
         });
+        if (!state.MovePreview) DisplayRows();
+        if (!state.GhostLocked) return;
+        Line(W("move-relative"));
+        rows.Add((c, y) =>
+        {
+            Icon(c, 12, y, "arrow-left", Shortcut(W("move.left"), "move-left"), () => owner.WorkspaceMoveRelative(0, -1, 0));
+            Icon(c, 50, y, "arrow-up", Shortcut(W("move.forward"), "move-forward"), () => owner.WorkspaceMoveRelative(1, 0, 0));
+            Icon(c, 88, y, "arrow-down", Shortcut(W("move.back"), "move-back"), () => owner.WorkspaceMoveRelative(-1, 0, 0));
+            Icon(c, 126, y, "arrow-right", Shortcut(W("move.right"), "move-right"), () => owner.WorkspaceMoveRelative(0, 1, 0));
+            Button(c, y, 158, 66, W("move.up"), () => owner.WorkspaceMoveRelative(0, 0, 1));
+            Button(c, y, 230, 66, W("move.down"), () => owner.WorkspaceMoveRelative(0, 0, -1));
+        });
+    }
+
+    private void DisplayRows()
+    {
         Line(W("display"));
         foreach (var pair in new[] { new[] { GhostDisplayMode.Full, GhostDisplayMode.Missing }, new[] { GhostDisplayMode.Wrong, GhostDisplayMode.Difference } })
         {
@@ -86,16 +113,6 @@ internal sealed partial class BuildwrightWorkspaceDialog
                 }
             });
         }
-        Line(W("move-relative"));
-        rows.Add((c, y) =>
-        {
-            Icon(c, 12, y, "arrow-left", Shortcut(W("move.left"), "move-left"), () => owner.WorkspaceMoveRelative(0, -1, 0));
-            Icon(c, 50, y, "arrow-up", Shortcut(W("move.forward"), "move-forward"), () => owner.WorkspaceMoveRelative(1, 0, 0));
-            Icon(c, 88, y, "arrow-down", Shortcut(W("move.back"), "move-back"), () => owner.WorkspaceMoveRelative(-1, 0, 0));
-            Icon(c, 126, y, "arrow-right", Shortcut(W("move.right"), "move-right"), () => owner.WorkspaceMoveRelative(0, 1, 0));
-            Button(c, y, 158, 66, W("move.up"), () => owner.WorkspaceMoveRelative(0, 0, 1));
-            Button(c, y, 230, 66, W("move.down"), () => owner.WorkspaceMoveRelative(0, 0, -1));
-        });
     }
 
     private void BuildRows()

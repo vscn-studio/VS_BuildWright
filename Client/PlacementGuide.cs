@@ -26,7 +26,7 @@ internal static class PlacementGuide
 
     internal static BuildwrightControlHudSnapshot CarvingHint(IWorldAccessor world, ChiselVoxelData carving,
         ChiselPortfolio shape, bool empty, bool chiseled, ItemStack? held, BuildwrightControlHudSnapshot? guide,
-        string? exportKey, string? browserKey, string? savedName = null)
+        string? exportKey, string? browserKey, string? savedName = null, string? carveKey = null, bool busy = false)
     {
         var lines = new List<BuildwrightControlHudLine>();
         string Material(int id)
@@ -37,15 +37,21 @@ internal static class PlacementGuide
         var ids = carving.BlockIds;
         if (!chiseled) lines.Add(BuildwrightControlHudLine.Title(BuildwrightLang.Get(
             empty ? "ui.placement.base" : "ui.placement.check", Material(ids[0]))));
-        if (!chiseled) lines.Add(Step("chisel"));
-        else if (guide == null) lines.Add(Step("refine"));
+        bool pantograph = carveKey != null && PantographCarving.IsPantograph(held);
+        if (pantograph && !empty) lines.Add(busy ? Step("carving") : Step("carve", carveKey!));
+        else
+        {
+            if (carveKey != null && guide == null) lines.Add(Step("equip-pantograph", carveKey));
+            if (!pantograph && !chiseled) lines.Add(Step("chisel"));
+            else if (!pantograph && guide == null) lines.Add(Step("refine"));
+        }
         if (ids.Length > 1)
         {
             var palette = string.Join(" · ", ids.Take(4).Select(Material));
             if (ids.Length > 4) palette += " …";
             lines.Add(Step("palette", palette));
         }
-        if (exportKey != null)
+        if (exportKey != null && !pantograph)
         {
             bool loaded = held?.Item?.Code?.Domain == "chiseltools" &&
                 held.Attributes.GetBytes("copiedblockvoxels")?.AsSpan().SequenceEqual(shape.Voxels) == true &&

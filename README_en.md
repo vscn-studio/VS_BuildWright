@@ -2,7 +2,7 @@
 
 Buildwright is a blueprint, projection, and build-progress mod for Vintage Story 1.22–1.23-pre.1. The client manages blueprints, projections, and model exports; the companion server component performs world operations that require server authority.
 
-Current open-source version: `1.0.9`. [Release notes](CHANGELOG.md)
+Current open-source version: `1.0.10`. [Release notes](CHANGELOG.md)
 
 ## Features
 
@@ -23,16 +23,36 @@ Current open-source version: `1.0.9`. [Release notes](CHANGELOG.md)
 
 A Release build produces packages for Vintage Story 1.22–1.23-pre.1:
 
-- `artifacts/buildwright-1.0.9.zip` for the client `Mods` directory.
-- Install `artifacts/buildwrightserver-1.0.9.zip` for server-assisted bulk world operations, including in single-player.
+- `artifacts/buildwright-1.0.10.zip` for the client `Mods` directory.
+- Install `artifacts/buildwrightserver-1.0.10.zip` for server-assisted bulk world operations, including in single-player.
 
 Projection auto-placement only needs the client mod. Enable the cube with a downward arrow on the bottom workbench toolbar, then right-click a projected block within reach. Each click places one block. Survival players need matching materials and permission to build at that location.
 
 Do not extract both ZIPs into one directory, and remove older packages with the same mod id before installing an update.
 
+## Closing projections and deselecting regions
+
+Press **B**, then click **Close projection** in the bottom toolbar or projection panel, or enter `.bw close`. This closes a locked or floating projection and keeps the selection, blueprint file and world blocks. If a move preview is active, cancel the preview first, then close the blueprint projection.
+
+| Action | Result |
+| --- | --- |
+| Top × or B | Close the workbench and keep the projection and selection |
+| Ctrl+Shift+P | Switch between locking the projection and following the cursor |
+| Deselect or `.bw clear` | Remove selection markers and the move preview, keeping the blueprint projection and world blocks |
+| Ctrl+Shift+X or `.bw cancel` | Close the projection and deselect the region together |
+| Region operations → Delete blocks | Delete world blocks and fluids inside the selection after confirmation |
+
 ## Placement hints and the ChiselTools portfolio
 
-Lock the projection and aim at a cell within reach. The lower-right HUD shows the required block and the next step. For a carving, place the indicated base, then start carving with a chisel and an offhand hammer. Hold a chisel to see voxel differences. Ctrl+Shift+L hides placement hints along with the progress panel.
+Lock the projection and aim at a cell within reach. The lower-right HUD shows the required block and the next step. For a carving, place the indicated base. To carve manually, hold a chisel and an offhand hammer to see voxel differences. Ctrl+Shift+L hides placement hints along with the progress panel.
+
+### Carve with a pantograph
+
+In a world with ChiselTools enabled, place the indicated base, hold a pantograph and press **Ctrl+Shift+J** once while aiming at the block. Keep aiming while the base converts to a carved block and the tool pastes the projected shape. You can also target an ordinary carved block with the same base. Each press affects one cell.
+
+This replaces the copied shape on your pantograph and selects the matching paste mode. No portfolio file is needed. In survival, carry any extra materials in your hotbar or backpack. The preflight check looks for exact blocks including orientation. ChiselTools and the server determine costs and access. Looking away or switching tools before the paste stops the remaining step and leaves any converted base in place.
+
+### Name and save a portfolio entry
 
 1. Aim at a locked projected carving, or look away and hold a carved block in your main hand. Press **Ctrl+Shift+K**, enter a name and click Save or press Enter. Esc cancels. If a name is taken, the dialog asks for a different name and preserves the existing file.
 2. Hold a ChiselTools pantograph and load the shape by name, for example `.pf load GraniteEaves`. For names with spaces, hold a pantograph that already contains a shape and press **P** to select the entry from the portfolio.
@@ -54,7 +74,7 @@ dotnet build -c Release --no-restore -p:VINTAGE_STORY=$env:VINTAGE_STORY
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.9
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.10
 ```
 
 The Vintage Story Blockbench plugin at v0.12.4 resolves vanilla textures from an exported plugin JSON file. Development revision `60e9c10` infers the domain of unprefixed textures from the Shape file's directory, so the check below places the survival fixtures in `assets/survival/shapes/`. The `.bbmodel` export embeds textures and can be opened from any directory.
