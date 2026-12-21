@@ -67,4 +67,4 @@ The following assets in `assets/buildwright/textures/icons` retain that license.
 - Icons made by Sbed — cancel.
 - The four arrow icons adapt plain-arrow by Delapouite with rotations for each direction. Several workbench icons simplify or redraw the original silhouettes for legibility at small sizes. The wireframe-globe, blueprint, import, player, layer-up, layer-down and progress symbols were drawn for Buildwright.
 
-The AFDIAN logo is provided for the VSCN Studio support link.
+The Ko-fi symbol (`kofi_symbol.svg`) is used for the VSCN Studio support link on Ko-fi.

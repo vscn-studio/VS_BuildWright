@@ -146,6 +146,10 @@ internal sealed partial class BuildwrightWorkspaceDialog
 
     public override void Dispose()
     {
+        ResetCommunityAccess();
+        CloseCommunityPopup();
+        communitySession?.Dispose();
+        communitySession = null;
         CloseCommunity();
         RefreshPreviews();
         base.Dispose();

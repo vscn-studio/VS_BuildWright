@@ -42,6 +42,8 @@ internal sealed class MaterialIcon : IDisposable
                 "east" or "west" or "north" or "south" => "@facing",
                 "ns" or "we" or "ud" => "@axis",
                 "up" or "down" => "@vertical",
+                "left" or "right" => "@side",
+                "free" or "snow" => "@cover",
                 _ => parts[i]
             };
         }
@@ -55,7 +57,13 @@ internal sealed class MaterialIcon : IDisposable
         // records the connected placement state such as "empty" or "n".
         if (held.Domain == "game" && expected.Domain == "game" &&
             held.FirstCodePart() == "woodenfence" && expected.FirstCodePart() == "woodenfence")
-            return held.Path.Split('-').ElementAtOrDefault(1) == expected.Path.Split('-').ElementAtOrDefault(1);
+        {
+            var heldParts = held.Path.Split('-');
+            var expectedParts = expected.Path.Split('-');
+            // Fence connection state and snow cover are generated from the
+            // world. The inventory item supplies the same base fence material.
+            return heldParts.ElementAtOrDefault(1) == expectedParts.ElementAtOrDefault(1);
+        }
         if (held.Domain == "game" && expected.Domain == "game" &&
             (expected.FirstCodePart() is "oillampceilingfix" or "oillampwallfix") &&
             held.FirstCodePart() == "oillamp")

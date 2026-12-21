@@ -68,6 +68,7 @@ internal sealed partial class BuildwrightWorkspaceDialog
                 if (showLibraryButton)
                     Icon(c, 256, y, "bookshelf", W("open-library"), () => ShowPage(BuildwrightWorkspacePage.Library));
             });
+        rows.Add((c, y) => Button(c, y, 0, width, L("ui.community.upload"), OpenCommunityUpload));
         rows.Add((c, y) =>
         {
             Input(c, y, 0, 174, L("ui.library.new-name"), targetName, v => targetName = v);

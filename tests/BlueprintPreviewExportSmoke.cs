@@ -50,6 +50,7 @@ internal static class BlueprintPreviewExportSmoke
         }
 
         var atlases = mesh.Write(directory, Read);
+        CommunityUploadSmoke.Run(directory, atlases).GetAwaiter().GetResult();
         var bytes = File.ReadAllBytes(Path.Combine(directory, "preview.mesh"));
         var item = new CommunityItem(1, "Test", "", "", "", "", 0, 0, "",
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),

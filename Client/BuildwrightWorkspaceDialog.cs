@@ -1,5 +1,6 @@
 using Buildwright.Core;
 using System.Drawing;
+using System.Reflection;
 using Vintagestory.API.Client;
 
 namespace Buildwright.Client;
@@ -29,7 +30,7 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     private readonly List<Action<GuiComposer, int>> rows = [];
     private readonly List<Action> restoreInputs = [];
     internal BuildwrightWorkspacePage Page { get; private set; }
-    internal bool Confirming => pending != null;
+    internal bool Confirming => pending != null || communityPopup != null || communityNotice != null;
 
     private static readonly (BuildwrightWorkspacePage Page, string Icon, string Title, string? Key)[] Menu =
     [
@@ -54,13 +55,19 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     internal void ShowPage(BuildwrightWorkspacePage page)
     {
         if (Confirming) return;
+        SetPlayerControl(false);
+        if (page == BuildwrightWorkspacePage.Community) RequestCommunityAccess(() => SelectPage(page));
+        else SelectPage(page);
+        if (!IsOpened()) TryOpen();
+    }
+
+    private void SelectPage(BuildwrightWorkspacePage page)
+    {
         if (page == BuildwrightWorkspacePage.Region && !owner.IsCreativeMode) page = BuildwrightWorkspacePage.Selection;
         if (page != BuildwrightWorkspacePage.Community && Page == BuildwrightWorkspacePage.Community) CloseCommunity();
         Page = page;
         sectionIndex = fileScroll.Offset = 0;
-        SetPlayerControl(false);
         dirty = true;
-        if (!IsOpened()) TryOpen();
     }
 
     internal bool TogglePlayerControl()
@@ -101,6 +108,24 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
 
     public override void OnKeyDown(KeyEvent args)
     {
+        if (communityNotice != null)
+        {
+            // A search or login keystroke must never grant access or open a link.
+            if (args.KeyCode == (int)GlKeys.Enter) args.Handled = true;
+            else base.OnKeyDown(args);
+            return;
+        }
+        if (communityPopup != null)
+        {
+            if (args.KeyCode == (int)GlKeys.Enter)
+            {
+                args.Handled = true;
+                if (communityPopup == Popup.Login && communityAction == null && !dirty) SignIn();
+                return;
+            }
+            base.OnKeyDown(args);
+            return;
+        }
         if (Page == BuildwrightWorkspacePage.Community && EditingText && args.KeyCode == (int)GlKeys.Enter)
         {
             FindCommunity(communityQuery);
@@ -133,6 +158,9 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     {
         playerControl = closeAfterConfirm = false;
         pending = null;
+        ResetCommunityAccess();
+        if (communityPopup == Popup.Login) ClearComposers();
+        CloseCommunityPopup();
         UnfocusElements();
         CloseCommunity();
         ClearLibrary();
@@ -169,9 +197,13 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
 
     public override void OnRenderGUI(float deltaTime)
     {
-        if (Page == BuildwrightWorkspacePage.Community && !EditingText) PollCommunity();
+        if (communityNotice == null)
+        {
+            if (communityPopup != null) PollCommunityAction();
+            else if (Page == BuildwrightWorkspacePage.Community && !EditingText) PollCommunity();
+        }
         var layout = GetSideLayout();
-        if (dirty || viewport != Viewport || sideLayout != layout) Compose(layout);
+        if (dirty || viewport != Viewport || communityPopup == null && sideLayout != layout) Compose(layout);
         allowPreviewLoad = true;
         base.OnRenderGUI(deltaTime);
     }
@@ -254,7 +286,9 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
         else SingleComposer?.Dispose();
         rows.Clear();
         restoreInputs.Clear();
-        if (!Confirming && Page == BuildwrightWorkspacePage.Community) ComposeCommunity();
+        if (communityNotice != null) ComposeCommunityNotice();
+        else if (communityPopup != null) ComposeCommunityPopup();
+        else if (!Confirming && Page == BuildwrightWorkspacePage.Community) ComposeCommunity();
         else ComposeTools(layout, files);
         foreach (var restore in restoreInputs) restore();
         restoreInputs.Clear();
@@ -322,7 +356,8 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
     {
         int count = creative ? Menu.Length : Menu.Length - 1;
         const int stride = 42;
-        var c = Panel("menu", EnumDialogArea.CenterTop, 0, MenuTop, 70 + (count + 1) * stride, MenuHeight);
+        const int accountWidth = 94;
+        var c = Panel("menu", EnumDialogArea.CenterTop, 0, MenuTop, 70 + accountWidth + (count + 1) * stride, MenuHeight);
         int x = 6;
         foreach (var item in Menu.Take(count))
         {
@@ -330,8 +365,11 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
             Icon(c, x + (stride - 36) / 2, 8, item.Icon, hint, () => ShowPage(item.Page), Page == item.Page, 36);
             x += stride;
         }
-        Icon(c, x + 3, 8, "afdian", L("ui.afdian"), () => capi.Gui.OpenLink("https://afdian.com/a/vscn-studio"), false, 36);
+        Icon(c, x + 3, 8, "kofi_symbol", L("ui.kofi"), () => capi.Gui.OpenLink("https://ko-fi.com/vscnstudio"), false, 36);
         x += stride;
+        Button(c, 10, x - 6, accountWidth - 4, CommunityUser ?? L("ui.community.login"),
+            OpenCommunityAccount, L(CommunityUser == null ? "ui.community.account" : "ui.community.account-title"));
+        x += accountWidth;
         Icon(c, x + 15, 8, "cancel", Shortcut(W("close-workbench"), "library"), CloseAfterClick, false, 36);
         Composers["menu"] = c.Compose(false);
     }
@@ -443,12 +481,45 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
         {
             var input = c.GetTextInput(key);
             input.SetPlaceHolderText(label);
-            if (value.Length > 0) input.SetValue(value);
+            if (value.Length > 0) SetTextInputValue(input, value);
         });
         if (hint != null && hint != label) Hint(c, bounds, hint);
     }
 
     private void Line(string text, string? hint = null) => rows.Add((c, y) => Label(c, y, text, tip: hint));
+
+    // GuiElementTextInput changed SetValue(string, bool) to SetValue(string)
+    // between Vintage Story 1.22 builds. Resolve the available overload at
+    // runtime so the workbench can open on both API shapes.
+    internal static void SetTextInputValue(GuiElementTextInput input, string value)
+    {
+        var methods = input.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public)
+            .Where(method => method.Name == "SetValue")
+            .ToArray();
+        var one = methods.FirstOrDefault(method =>
+        {
+            var parameters = method.GetParameters();
+            return parameters.Length == 1 && parameters[0].ParameterType == typeof(string);
+        });
+        if (one != null)
+        {
+            one.Invoke(input, [value]);
+            return;
+        }
+        var two = methods.FirstOrDefault(method =>
+        {
+            var parameters = method.GetParameters();
+            return parameters.Length == 2 && parameters[0].ParameterType == typeof(string) &&
+                parameters[1].ParameterType == typeof(bool);
+        });
+        if (two != null)
+        {
+            two.Invoke(input, [value, false]);
+            return;
+        }
+        throw new MissingMethodException(input.GetType().FullName, "SetValue");
+    }
+
     private void Pair(string a, Action left, string b, Action right, string? leftTip = null, string? rightTip = null) =>
         rows.Add((c, y) =>
         {
@@ -486,6 +557,16 @@ internal sealed partial class BuildwrightWorkspaceDialog : GuiDialogGeneric
 
     public override bool OnEscapePressed()
     {
+        if (communityNotice != null)
+        {
+            FinishCommunityNotice(false);
+            return true;
+        }
+        if (communityPopup != null)
+        {
+            CloseCommunityPopup();
+            return true;
+        }
         if (!Confirming) return base.OnEscapePressed();
         FinishConfirmation(false);
         return true;

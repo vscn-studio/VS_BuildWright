@@ -2,7 +2,7 @@
 
 Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建造进度模组。客户端提供蓝图管理、投影和模型导出，服务端组件负责需要服务器权限的世界操作。
 
-当前开源版本：`1.0.10`。[更新日志](CHANGELOG.md)
+当前开源版本：`1.0.11`。[更新日志](CHANGELOG.md)
 
 ## 功能
 
@@ -23,12 +23,26 @@ Buildwright 是面向 Vintage Story 1.22–1.23-pre.1 的蓝图、投影和建�
 
 Release 构建会生成可用于 Vintage Story 1.22–1.23-pre.1 的共用包：
 
-- `artifacts/buildwright-1.0.10.zip`：放入客户端 `Mods` 目录。
-- `artifacts/buildwrightserver-1.0.10.zip` 用于需要服务端支持的批量世界操作，单人游戏使用这些操作时也需要安装。
+- `artifacts/buildwright-1.0.11.zip`：放入客户端 `Mods` 目录。
+- `artifacts/buildwrightserver-1.0.11.zip` 用于需要服务端支持的批量世界操作，单人游戏使用这些操作时也需要安装。
 
 投影自动放置只需客户端模组。开启工作台底栏的向下箭头方块按钮后，对准可触及的投影方块右键，每次放置一格。生存模式可用，仍需有对应材料和当地建造权限。
 
 不要把两个 ZIP 解压到同一个目录，也不要同时保留同一 modid 的旧包。
+
+## 登录社区与上传蓝图
+
+每次打开工作台后，首次进入 **社区蓝图**、登录或上传时，都会显示联网请求和版权声明。点击 **同意并继续** 后，许可持续到工作台关闭。点击 **取消** 或按 **Esc** 可留在原界面，继续使用本地功能。打开社区网页时由 Vintage Story 自带的链接确认提示处理。
+
+1. 按 **B** 打开工作台，点击顶部的 **登录**。输入 [蓝图社区](https://vintagestory.top/schematics) 的用户名或邮箱和社区密码。启用两步验证的账号还需填写验证器动态码。
+2. 打开 **蓝图库**，点选已保存的蓝图，在右栏点击 **上传到蓝图社区**。也可以从这里登录，登录后会回到待发布的蓝图。
+3. 核对账号、文件名、蓝图名称、作者和简介，点击 **确认公开发布**。上传成功后，点击 **网页详情** 查看作品。
+
+发布内容包括完整的 `.vsbp`（含方块实体数据）、预览清单、3D 网格和纹理图集。请确认有权公开这些内容。发布窗口中的修改只用于上传副本。若连接中断，请先在社区查看发布结果，避免重复上传。社区蓝图详情中的“下载蓝图”会把完整 `.vsbp` 保存到本地蓝图库，下载前可以修改本地名称。
+
+登录信息通过 HTTPS 发送到 `vintagestory.top`，Buildwright 不保存密码。点击顶部用户名可退出登录，离开世界也会清除本地会话。使用第三方登录的玩家可导出轻量 3D 预览文件夹，再通过社区网页分享。
+
+如果社区启用了 DiscourseConnect 或关闭了本地密码登录，弹窗会显示“打开社区登录页”。这属于站点认证策略，无法用游戏内用户名和密码绕过。请在网页完成单点登录，再按照社区网页的分享流程上传。
 
 ## 关闭投影与取消选区
 
@@ -74,7 +88,7 @@ dotnet build -c Release --no-restore -p:VINTAGE_STORY=$env:VINTAGE_STORY
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.10
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.11
 ```
 
 Blockbench 插件 v0.12.4 可以直接从导出目录解析插件 JSON 使用的原版纹理。开发分支 `60e9c10` 根据 Shape 文件的目录推断无前缀的纹理属于哪个资源域，因此下面的测试将生存模式样例放在 `assets/survival/shapes/`。需要在任意目录打开带材质的工程时，可使用编辑器导出的 `.bbmodel`。

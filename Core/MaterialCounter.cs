@@ -56,8 +56,11 @@ public static class MaterialCounter
         if (mode == MatchingMode.Strict) return code.ToLowerInvariant();
         var dash = path.IndexOf('-');
         if (mode == MatchingMode.Loose) return dash > 0 ? path[..dash] : path;
-        foreach (var suffix in new[] { "-north", "-south", "-east", "-west", "-up", "-down", "-rotation0", "-rotation1", "-rotation2", "-rotation3" })
+        foreach (var suffix in new[] { "-north", "-south", "-east", "-west", "-up", "-down", "-free", "-snow", "-rotation0", "-rotation1", "-rotation2", "-rotation3" })
             path = path.Replace(suffix, string.Empty, StringComparison.OrdinalIgnoreCase);
+        var parts = path.Split('-');
+        if (parts.Length >= 3 && (parts[0] is "woodenfence" or "roughhewnfence" or "drystonefence"))
+            path = string.Join('-', parts[..2]);
         return path;
     }
 

@@ -179,6 +179,11 @@ try
         !MaterialIcon.MatchesProjectedBlock(new("game:log-placed-oak-ud"), new("game:log-grown-pine-ud")) &&
         !MaterialIcon.MatchesProjectedBlock(new("other:log-placed-pine-ud"), new("game:log-grown-pine-ud")) &&
         MaterialIcon.MatchesProjectedBlock(new("game:woodenfence-oak-ew-free"), new("game:woodenfence-oak-empty-free")) &&
+        MaterialIcon.MatchesProjectedBlock(new("game:woodenfence-oak-ew-free"), new("game:woodenfence-oak-empty-snow")) &&
+        MaterialIcon.MatchesProjectedBlock(new("game:woodenfence-oak-ew-snow"), new("game:woodenfence-oak-empty-snow")) &&
+        MaterialIcon.MatchesProjectedBlock(new("game:trapdoor-oak-left-north"), new("game:trapdoor-oak-right-north")) &&
+        MaterialIcon.InventoryKey(new("game:cobblestonestairs-granite-down-west-free")) ==
+        MaterialIcon.InventoryKey(new("game:cobblestonestairs-granite-down-west-snow")) &&
         !MaterialIcon.MatchesProjectedBlock(new("game:planks-birch-ud"), new("game:planks-oak-ns")),
         "Quick placement must accept matching inventory variants and preserve material type");
     var ironLantern = new ItemStack(new BlockLantern { Code = new("game:lantern-large-up") });
@@ -458,6 +463,11 @@ try
     var mediumDiff = new DiffEngine().Compare(new[] { (new Int3(0, 0, 0), (string?)"game:stone-north") },
         new Dictionary<(int X, int Y, int Z), string?> { [(0, 0, 0)] = "game:stone-east" }, MatchingMode.Medium);
     Assert(mediumDiff.MatchedCount == 1, "Cached medium matching must still ignore orientation suffixes");
+    var environmentalCoverDiff = new DiffEngine().Compare(
+        new[] { (new Int3(0, 0, 0), (string?)"game:woodenfence-oak-ew-snow") },
+        new Dictionary<(int X, int Y, int Z), string?> { [(0, 0, 0)] = "game:woodenfence-oak-empty-free" }, MatchingMode.Medium);
+    Assert(environmentalCoverDiff.MatchedCount == 1,
+        "Medium matching must ignore free/snow environmental cover variants");
     var strictDirectionalDiff = new DiffEngine().Compare(new[] { (new Int3(0, 0, 0), (string?)"game:stone-north") },
         new Dictionary<(int X, int Y, int Z), string?> { [(0, 0, 0)] = "game:stone-east" }, MatchingMode.Strict);
     Assert(strictDirectionalDiff.WrongCount == 1, "Strict matching must still require the full block code");

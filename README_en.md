@@ -2,7 +2,7 @@
 
 Buildwright is a blueprint, projection, and build-progress mod for Vintage Story 1.22–1.23-pre.1. The client manages blueprints, projections, and model exports; the companion server component performs world operations that require server authority.
 
-Current open-source version: `1.0.10`. [Release notes](CHANGELOG.md)
+Current open-source version: `1.0.11`. [Release notes](CHANGELOG.md)
 
 ## Features
 
@@ -23,12 +23,26 @@ Current open-source version: `1.0.10`. [Release notes](CHANGELOG.md)
 
 A Release build produces packages for Vintage Story 1.22–1.23-pre.1:
 
-- `artifacts/buildwright-1.0.10.zip` for the client `Mods` directory.
-- Install `artifacts/buildwrightserver-1.0.10.zip` for server-assisted bulk world operations, including in single-player.
+- `artifacts/buildwright-1.0.11.zip` for the client `Mods` directory.
+- Install `artifacts/buildwrightserver-1.0.11.zip` for server-assisted bulk world operations, including in single-player.
 
 Projection auto-placement only needs the client mod. Enable the cube with a downward arrow on the bottom workbench toolbar, then right-click a projected block within reach. Each click places one block. Survival players need matching materials and permission to build at that location.
 
 Do not extract both ZIPs into one directory, and remove older packages with the same mod id before installing an update.
+
+## Sign in and share a blueprint
+
+The first time you browse the community, sign in or share a blueprint after opening the workbench, a dialog explains network access and copyright. **Agree and continue** applies until you close the workbench. **Cancel** or **Esc** returns you to the previous screen so you can keep working offline. Vintage Story displays its own confirmation when opening a community link in the browser.
+
+1. Press **B** and click **Sign in** at the top of the workbench. Use your [community](https://vintagestory.top/schematics) username or email and password. Enter your authenticator code if you use two-factor authentication.
+2. Select a saved blueprint in the **Blueprint library** and click **Share a blueprint** in the right panel. Signing in from here returns you to the selected blueprint.
+3. Check your account, file, title, author and description, then click **Publish publicly**. Choose **View online** to see the published page.
+
+Publishing shares the complete `.vsbp` file, including block entity data, along with the preview manifest, 3D mesh and textures. Only share content you have permission to publish. Edits in the dialog apply only to the uploaded copy. If the connection drops, check the community before trying again to avoid duplicates. The **Download** button on a community blueprint saves the complete `.vsbp` to the local blueprint library and lets you choose its local name.
+
+Buildwright sends login details over HTTPS to `vintagestory.top` and does not save passwords. Click your username to sign out. Leaving the world clears the local session. For third-party sign-in, export the lightweight 3D preview folder and share it on the website.
+
+If the community enables DiscourseConnect or disables local password login, the dialog shows **Open community login page**. This is the site's authentication policy and cannot be bypassed with in-game credentials. Complete single sign-on in the browser, then use the website's sharing flow.
 
 ## Closing projections and deselecting regions
 
@@ -74,7 +88,7 @@ dotnet build -c Release --no-restore -p:VINTAGE_STORY=$env:VINTAGE_STORY
 dotnet build BuildwrightServer/BuildwrightServer.csproj -c Release --no-restore `
   -p:VINTAGE_STORY=$env:VINTAGE_STORY
 
-pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.10
+pwsh -NoProfile -File tests/ReleasePackageSmoke.ps1 -Version 1.0.11
 ```
 
 The Vintage Story Blockbench plugin at v0.12.4 resolves vanilla textures from an exported plugin JSON file. Development revision `60e9c10` infers the domain of unprefixed textures from the Shape file's directory, so the check below places the survival fixtures in `assets/survival/shapes/`. The `.bbmodel` export embeds textures and can be opened from any directory.

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.IO.Compression;
 using Vintagestory.API.Client;
 using SkiaSharp;
 using System.Text;
@@ -97,6 +98,39 @@ internal sealed record CommunityCatalog(int Page, int Pages, int Total, List<Com
         finally { Slots.Release(); }
     }
 
+    internal static async Task<byte[]> Download(CommunityItem item, CancellationToken token, HttpMessageHandler? handler = null)
+    {
+        // The download endpoint returns the original .vsbp package. Keep the
+        // endpoint fixed to the community origin and reject oversized archives
+        // before handing them to the blueprint codec.
+        using var testClient = handler == null ? null : new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
+        var data = await Fetch(item.Link + "/download.json", 64 << 20, token, testClient).ConfigureAwait(false);
+        ValidateBlueprintPackage(data);
+        return data;
+    }
+
+    private static void ValidateBlueprintPackage(byte[] data)
+    {
+        try
+        {
+            using var archive = new ZipArchive(new MemoryStream(data, writable: false), ZipArchiveMode.Read, leaveOpen: false);
+            if (archive.Entries.Count is < 1 or > 16 || archive.GetEntry("schematic.json") == null)
+                throw new InvalidDataException("Invalid blueprint package");
+            long expanded = 0;
+            foreach (var entry in archive.Entries)
+            {
+                if (entry.Length < 0 || entry.Length > 64L * 1024 * 1024 ||
+                    (expanded += entry.Length) > 128L * 1024 * 1024)
+                    throw new InvalidDataException("Blueprint package is too large");
+            }
+        }
+        catch (InvalidDataException) { throw; }
+        catch (Exception exception) when (exception is IOException or NotSupportedException or ArgumentException)
+        {
+            throw new InvalidDataException("Invalid blueprint package", exception);
+        }
+    }
+
     internal static byte[] AtlasPixels(SKBitmap bitmap)
     {
         // BWPM row zero is the bottom of the PNG. Match the website's flipY on upload.
@@ -138,11 +172,11 @@ internal sealed record CommunityCatalog(int Page, int Pages, int Total, List<Com
         return m;
     }
 
-    private static async Task<byte[]> Fetch(string url, int limit, CancellationToken token)
+    private static async Task<byte[]> Fetch(string url, int limit, CancellationToken token, HttpClient? client = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        using var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+        using var response = await (client ?? Client).GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("Response too large");
         await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);

@@ -89,8 +89,13 @@ public sealed class DiffEngine : IDiffEngine
     private static string MaterialFamily(string code)
     {
         var path = code.Split(':').Last().ToLowerInvariant();
-        foreach (var suffix in new[] { "-north", "-south", "-east", "-west", "-up", "-down", "-rotation0", "-rotation1", "-rotation2", "-rotation3" })
+        foreach (var suffix in new[] { "-north", "-south", "-east", "-west", "-up", "-down", "-free", "-snow", "-rotation0", "-rotation1", "-rotation2", "-rotation3" })
             path = path.Replace(suffix, string.Empty, StringComparison.OrdinalIgnoreCase);
+        var parts = path.Split('-');
+        // Fence connection topology and snow cover are produced from the
+        // neighboring world. They are not separate inventory materials.
+        if (parts.Length >= 3 && (parts[0] is "woodenfence" or "roughhewnfence" or "drystonefence"))
+            path = string.Join('-', parts[..2]);
         return path;
     }
 

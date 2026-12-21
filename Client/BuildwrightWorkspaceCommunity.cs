@@ -56,6 +56,7 @@ internal sealed partial class BuildwrightWorkspaceDialog
 
     private void FindCommunity(string queryText)
     {
+        if (!communityAllowed || Confirming) return;
         CloseCommunity();
         communityScroll.Offset = 0;
         submittedQuery = queryText.Trim();
@@ -191,7 +192,11 @@ internal sealed partial class BuildwrightWorkspaceDialog
         Label(c, row += spacing, L("ui.community.version", item.GameVersion, item.Favorites), 0, w);
         if (item.Description.Length > 0) Label(c, row += spacing, item.Description, 0, w);
         if (item.Mods.Length > 0) Label(c, row + spacing, item.Mods, 0, w);
-        Button(c, height - 44, 0, w - 40, L("ui.community.details"), () => capi.Gui.OpenLink(item.Link), item.Link);
+        int actionWidth = w - 48;
+        int buttonWidth = Math.Max(64, (actionWidth - 8) / 2);
+        Button(c, height - 44, 0, buttonWidth, L("ui.community.download"), () => OpenCommunityDownload(item));
+        Button(c, height - 44, buttonWidth + 8, actionWidth - buttonWidth - 8,
+            L("ui.community.details"), () => capi.Gui.OpenLink(item.Link), item.Link);
         Icon(c, width - 44, height - 44, "cancel", W("close"), () => communitySelection = null);
         Composers["community-info"] = c.Compose(false);
     }

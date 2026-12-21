@@ -2,13 +2,34 @@ using Buildwright.Core;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
+using Vintagestory.GameContent;
+using System.Reflection;
 using Vintagestory.Client.NoObf;
 
 namespace Buildwright.Client;
 
 internal static class ProjectionPlacement
 {
-    internal sealed record Target(BlockSelection Selection, uint LocalIndex, Block Expected, Block Actual);
+    internal sealed record Target(BlockSelection Selection, uint LocalIndex, Block Expected, Block Actual,
+        bool SyntheticSelection);
+
+    // A synthetic selection has no real support block behind it.  Vanilla
+    // placement code for stairs, slabs, pillars, fences and many modded blocks
+    // uses the native selection or a placement behavior to choose orientation,
+    // cover and attachment. Passing an air selection into that code can place a
+    // different variant or fail to attach correctly. Keep synthetic placement
+    // limited to plain blocks.
+    internal static bool RequiresNativeSelection(Block block)
+    {
+        if (block is BlockSnow or BlockSnowLayer) return true;
+        if (block.Code?.Path.Split('-').Any(part =>
+                string.Equals(part, "snow", StringComparison.OrdinalIgnoreCase)) == true) return true;
+
+        var method = block.GetType().GetMethod(nameof(Block.TryPlaceBlock),
+            BindingFlags.Instance | BindingFlags.Public);
+        if (method?.DeclaringType != typeof(Block)) return true;
+        return block.BlockBehaviors?.Length > 0;
+    }
 
     // VS 1.22 reads the cursor from ClientMain. 1.23 takes explicit screen coordinates.
     // Bind once so both the HUD and clicks use the native ray on either version.
@@ -68,7 +89,7 @@ internal static class ProjectionPlacement
                 selection.DidOffset = pos.Equals(adjacent);
             }
             else selection = new BlockSelection { Position = pos, Block = actual };
-            candidate = new Target(selection, index, expected, actual);
+            candidate = new Target(selection, index, expected, actual, hit == null);
             return true;
         }
 

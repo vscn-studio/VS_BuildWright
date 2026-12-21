@@ -3,6 +3,7 @@ using Buildwright.Core;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
+using Vintagestory.GameContent;
 using static SpecialBlockMeshSmoke;
 
 internal static class ProjectionPlacementSmoke
@@ -30,12 +31,24 @@ internal static class ProjectionPlacementSmoke
 
         Check(Pick(4, hit) == null && Pick(5, hit) == null && Pick(5) == null,
             "Occupied projections and solids behind walls must pass through to normal interaction");
-        Check(Pick(3, hit)?.Selection is { Position.X: 3, DidOffset: true, HitPosition.Y: .65 } atFace &&
-            atFace.Face == BlockFacing.WEST && atFace.Block == wall && hit.Position.X == 4 && !hit.DidOffset,
+        var atFace = Pick(3, hit);
+        Check(atFace is { SyntheticSelection: false } && atFace.Selection.Position.X == 3 &&
+            atFace.Selection.DidOffset && Math.Abs(atFace.Selection.HitPosition.Y - .65) < 1e-6 &&
+            ReferenceEquals(atFace.Selection.Face, BlockFacing.WEST) && atFace.Selection.Block == wall &&
+            hit.Position.X == 4 && !hit.DidOffset,
             "Use a copy of the native support face, including its offset and precise hit");
-        Check(Pick(2)?.Selection is { Position.X: 2, DidOffset: false } floating &&
-            Math.Abs(floating.HitPosition.X) < 1e-6 && Math.Abs(floating.HitPosition.Z - .35) < 1e-6,
+        var floating = Pick(2);
+        Check(floating is { SyntheticSelection: true } && floating.Selection.Position.X == 2 &&
+            !floating.Selection.DidOffset && Math.Abs(floating.Selection.HitPosition.X) < 1e-6 &&
+            Math.Abs(floating.Selection.HitPosition.Z - .35) < 1e-6,
             "A projection in air must not require a native selection");
+        var behaviorBlock = new Block { Code = new("game:door-oak") };
+        behaviorBlock.BlockBehaviors = [new BlockBehaviorNoParticles(behaviorBlock)];
+        Check(ProjectionPlacement.RequiresNativeSelection(new BlockStairs { Code = new("game:cobblestonestairs-granite-down-west-free") }) &&
+            ProjectionPlacement.RequiresNativeSelection(behaviorBlock) &&
+            ProjectionPlacement.RequiresNativeSelection(new Block { Code = new("game:woodenfence-oak-ew-snow") }) &&
+            !ProjectionPlacement.RequiresNativeSelection(new Block { Code = new("game:cobblestone-granite") }),
+            "Synthetic placement must reject orientation, attachment and snow variants while allowing plain blocks");
         wall.SelectionBoxes = [new Cuboidf(0, 0, 0, 1, .5f, 1)];
         Check(Pick(5) != null && Pick(6) == null && Pick(-1022) == null, "Respect partial geometry, reach and coordinate bounds");
         cells.Clear();

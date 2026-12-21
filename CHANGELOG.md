@@ -1,6 +1,30 @@
 # 更新日志 / Changelog
 
-本文记录 1.0.5 至 1.0.10 的版本更新。日期采用各版本号首次提交时的北京时间（UTC+08:00）。
+本文记录 1.0.5 至 1.0.11 的版本更新。日期采用各版本号首次提交时的北京时间（UTC+08:00）。
+
+## 1.0.11 — 2026-12-21
+
+**中文**
+- 改进自动放置上下楼梯的兼容性。悬空目标不再伪造原版放置所需的支撑选区。
+- 对楼梯、台阶、栅栏、柱体、门、活板门、雪层和带自定义放置行为的方块增加兼容保护，要求使用真实支撑面。
+- `free` 和 `snow` 视为同一基础材料，栅栏连接状态也按环境生成。Loose 和 Medium 比对不会因季节积雪或栅栏连接状态产生错误差异，Strict 仍可检查完整方块代码。
+- 改进方向变体匹配，增加放置后的实际方块诊断日志，并补充自动放置和季节覆盖回归测试。
+- 顶部菜单将赞助入口更新为 Ko-fi。社区页面新增登录、退出登录、单点登录跳转和蓝图公开上传流程。
+- 首次访问社区或上传蓝图时显示联网范围和版权责任说明。上传会生成完整 `.vsbp`、预览清单、3D 网格和纹理图集，并增加文件、预览哈希、依赖模组和发布结果校验。
+- 改进社区预览导出和上传失败提示，离开世界时清除本地会话，不保存密码，并补充社区功能的回归测试和发布包检查。
+- 社区蓝图详情新增下载按钮，可将完整 `.vsbp` 文件保存到本地蓝图库，并在保存前自定义本地名称。下载内容会经过大小、ZIP 结构和蓝图入口校验，并对下载失败、同名文件和无效内容显示明确提示。
+- 增加社区下载接口、蓝图校验和本地保存的回归测试。
+
+**English**
+- Improved auto-placement compatibility for upside-down stairs. Synthetic selections are no longer passed to native placement when a support face is missing.
+- Added compatibility guards for stairs, slabs, fences, pillars, doors, trapdoors, snow layers and blocks with custom placement behaviors. These blocks now require a real support face.
+- `free` and `snow` are treated as the same base material, and fence connection states are generated from the environment. Loose and Medium matching no longer report seasonal snow or fence topology as material differences. Strict mode still checks the full block code.
+- Improved directional variant matching, added post-placement block diagnostics and expanded auto-placement and seasonal-cover regression tests.
+- Replaced the sponsor link with Ko-fi. Added community sign-in, sign-out, single-sign-on handoff and public blueprint upload from the workbench.
+- Added a first-use notice covering network access and copyright responsibility. Uploads include the complete `.vsbp`, preview manifest, 3D mesh and texture atlases, with file, preview hash, dependency and publication-result checks.
+- Improved community preview export and upload error handling, clear the local session when leaving a world, never save passwords, and added community regression and release-package checks.
+- Added a download button to community blueprint details. Players can save the complete `.vsbp` to the local blueprint library with a custom local name. Downloads are checked for size, ZIP structure and the required blueprint entry, with clear errors for failed, duplicate or invalid files.
+- Added regression coverage for the community download endpoint, package validation and local saving.
 
 ## 1.0.10 — 2026-12-20
 

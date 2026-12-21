@@ -90,7 +90,7 @@ public sealed class BuildwrightModSystem : ModSystem
         selectionRenderer = new BuildwrightSelectionRenderer(api);
         if (ShouldShowControlHud()) controlHud.TryOpen();
         controlHudTickListener = api.Event.RegisterGameTickListener(OnControlHudTick, 100);
-        api.Logger.Notification("[buildwright] Buildwright 1.0.10 ready (client)");
+        api.Logger.Notification("[buildwright] Buildwright 1.0.11 ready (client)");
     }
 
     private void OnControlHudTick(float dt)
@@ -1330,6 +1330,13 @@ public sealed class BuildwrightModSystem : ModSystem
         // A generic chiseledblock code doesn't identify a shape. Leave base placement and tool clicks native.
         if (activeTracker?.CarvingAt(selection.Position, activeRenderer.VisibleLayers) != null &&
             !MaterialIcon.MatchesProjectedStack(held, expected, metal)) return false;
+        if (target.SyntheticSelection && ProjectionPlacement.RequiresNativeSelection(block))
+        {
+            capi.Logger.Debug("[buildwright] Auto-place skipped for {0} at {1}: native support selection required",
+                expected, selection.Position);
+            capi.ShowBuildwrightError(BuildwrightLang.Get("chat.quick-place-needs-support"));
+            return true;
+        }
         capi.Logger.Debug("[buildwright] Auto-place {0}: target={1}, actual={2}, expected={3}, hit={4} {5}",
             activeName, selection.Position, target.Actual.Code, expected, hit?.Position, hit?.Face);
         if (!ProjectionPlacement.SelectMaterial(player.InventoryManager, capi.Network.SendPacketClient, expected, metal))
@@ -1345,8 +1352,11 @@ public sealed class BuildwrightModSystem : ModSystem
         bool placed;
         try { placed = client.OnPlayerTryPlace(selection, ref failure); }
         finally { client.BlockSelection = previousSelection; }
+        var observed = capi.World.BlockAccessor.GetBlock(selection.Position, BlockLayersAccess.Solid);
         capi.Logger.Debug("[buildwright] Auto-place native placement at {0}: success={1}, failure={2}",
             selection.Position, placed, failure);
+        capi.Logger.Debug("[buildwright] Auto-place observed block at {0}: {1}, expected={2}",
+            selection.Position, observed?.Code, expected);
         if (!placed && !string.IsNullOrEmpty(failure))
             capi.ShowBuildwrightError(BuildwrightLang.Get("chat.quick-place-failed", failure));
         return true;
@@ -1952,6 +1962,24 @@ public sealed class BuildwrightModSystem : ModSystem
         {
             capi.ShowBuildwrightError(BuildwrightLang.Get("chat.blueprint-import-failed", exception.Message));
             return null;
+        }
+    }
+
+    internal string WorkspaceImportCommunityBlueprint(byte[] data, string name)
+    {
+        if (repository == null) throw new InvalidOperationException("Blueprint library is unavailable.");
+        string temp = Path.Combine(Path.GetTempPath(), "buildwright-download-" + Guid.NewGuid().ToString("N") + ".vsbp");
+        try
+        {
+            File.WriteAllBytes(temp, data);
+            var document = new BlueprintCodec().Read(temp);
+            return repository.SaveInFolder(document, BlueprintRepository.SanitizeName(name), "");
+        }
+        finally
+        {
+            try { File.Delete(temp); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 

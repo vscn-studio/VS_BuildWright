@@ -1,4 +1,4 @@
-param([string]$Version = '1.0.10')
+param([string]$Version = '1.0.11')
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -44,8 +44,13 @@ function Test-Package([string]$modid, [string]$assembly, [string]$side, [hashtab
             foreach ($language in @($en, $zh)) {
                 Assert-Check (-not @($language.Keys | Where-Object { $_ -match 'website|ui\.schematics\.' }).Count) 'Legacy website keys remain in the package'
                 Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.workbench.dock.community'])) 'Community browser menu is missing'
-                Assert-Check (-not $language.ContainsKey('buildwright:ui.community.save')) 'Community download action should be absent'
-                Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.afdian'])) 'AFDIAN button is missing'
+                foreach ($entry in @('title', 'network-title', 'network', 'rights-title', 'rights', 'allow')) {
+                    Assert-Check (-not [string]::IsNullOrWhiteSpace($language["buildwright:ui.community.consent-$entry"])) "Missing community notice text for $entry"
+                }
+                Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.community.download'])) 'Community download action is missing'
+                Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.community.downloaded-title'])) 'Community download completion title is missing'
+                Assert-Check ($language['buildwright:ui.community.downloaded-title'] -notmatch '\{\d+\}') 'Community download completion title must not contain format placeholders'
+                Assert-Check ($language['buildwright:ui.kofi'] -like '*Ko-fi*') 'Ko-fi button is missing'
                 Assert-Check (-not [string]::IsNullOrWhiteSpace($language['buildwright:ui.model.material-rights'])) 'Model material-rights notice is missing'
             }
         }
@@ -65,13 +70,14 @@ $clientFiles = @{
     'assets/buildwright/lang/zh-cn.json' = 'assets/buildwright/lang/zh-cn.json'
 }
 $icons = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'assets/buildwright/textures/icons') -Filter '*.svg' -File
-Assert-Check ($icons.Count -gt 0) 'Workbench icons are missing'
+$kofiIcon = 'assets/buildwright/textures/icons/kofi_symbol.png'
+Assert-Check (Test-Path -LiteralPath (Join-Path $projectRoot $kofiIcon)) 'Ko-fi symbol is missing'
+$clientFiles[$kofiIcon] = $kofiIcon
 foreach ($icon in $icons) {
     $path = "assets/buildwright/textures/icons/$($icon.Name)"
     $clientFiles[$path] = $path
     $svg = [xml](Get-Content -LiteralPath $icon.FullName -Raw)
-    $viewBox = if ($icon.Name -eq 'afdian.svg') { '0 0 24 24' } else { '0 0 512 512' }
-    Assert-Check ($svg.svg.viewBox -eq $viewBox) "Invalid workbench icon $path"
+    Assert-Check ($svg.svg.viewBox -eq '0 0 512 512') "Invalid workbench icon $path"
 }
 Test-Package 'buildwright' 'Buildwright.dll' 'Client' $clientFiles
 Test-Package 'buildwrightserver' 'BuildwrightServer.dll' 'Server' @{
